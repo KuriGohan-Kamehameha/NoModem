@@ -21,7 +21,10 @@ int cell_regs_make(int pci, int phich_res, bool phich_ext, int ports, int nprb, 
 	if (pci < 0 || pci > 503 || phich_res < 0 || phich_res > 3 || ports < 1 || ports > 4 || ports == 3 ||
 	    nprb < 6 || nprb > 100)
 		return -1;
-	const int nsc = 12 * nprb, nregs = 8 * nprb, groups = (ng6[phich_res] * nprb + 47) / 48; /* ceil(Ng N / 8) */
+	const int nsc = 12 * nprb, symbols = nprb <= 10 ? 4 : 3;
+	const int per_symbol[4] = {2, ports == 4 ? 2 : 3, 3, 3};
+	const int nregs = nprb * (per_symbol[0] + per_symbol[1] + 3 + (symbols == 4 ? 3 : 0));
+	const int groups = (ng6[phich_res] * nprb + 47) / 48; /* ceil(Ng N / 8) */
 	/* Scratch: the REGs, their use, the free ones per symbol and the CFI's list (heap: ~6 KB at 100 PRB). */
 	uint16_t *reg = malloc(sizeof(uint16_t) * (size_t)(nregs + 3 * 3 * nprb + nregs));
 	bool *used = calloc((size_t)nregs, sizeof(bool));
@@ -34,13 +37,14 @@ int cell_regs_make(int pci, int phich_res, bool phich_ext, int ports, int nprb, 
 	int n = 0, count[3] = {0, 0, 0};
 	/* Per PRB: symbol 0 has 2 REGs (6 REs, 2 CRS), symbols 1 and 2 have 3 (4 REs); with 4 ports symbol 1 has 2 like
 	 * symbol 0. In order of k, then the symbol (srsran_regs_init). */
-	const bool four = ports == 4;
 	for (int prb = 0; prb < nprb; prb++) {
-		static const uint8_t order2[8][2] = {{0, 0}, {1, 0}, {2, 0}, {1, 1}, {2, 1}, {0, 1}, {1, 2}, {2, 2}};
-		static const uint8_t order4[7][2] = {{0, 0}, {1, 0}, {2, 0}, {2, 1}, {0, 1}, {1, 1}, {2, 2}};
-		for (int i = 0; i < (four ? 7 : 8); i++) {
-			const int l = four ? order4[i][0] : order2[i][0], j = four ? order4[i][1] : order2[i][1];
-			reg[n++] = (uint16_t)(nsc * l + 12 * prb + j * (l == 0 || (four && l == 1) ? 6 : 4));
+		for (int pass = 0; pass < 3; ++pass) {
+			for (int l = 0; l < symbols; ++l) {
+				if (per_symbol[l] == 2 && pass == 1) continue;
+				const int offset = per_symbol[l] == 2 ? (pass / 2) * 6 : pass * 4;
+
+				reg[n++] = (uint16_t)(nsc * l + 12 * prb + offset);
+			}
 		}
 	}
 	/* PCFICH: 4 REGs of symbol 0 from k = 6 (PCI mod 2 N), a quarter of the band apart. */
@@ -50,7 +54,9 @@ int cell_regs_make(int pci, int phich_res, bool phich_ext, int ports, int nprb, 
 	}
 	/* PHICH: mapping units of 3 REGs over the REGs left in symbols 0..2 (extended duration: one per symbol). */
 	for (int r = 0; r < n; r++) {
-		if (!used[r]) list[reg[r] / nsc][count[reg[r] / nsc]++] = (uint16_t)r;
+		const int symbol = reg[r] / nsc;
+
+		if (!used[r] && symbol < 3) list[symbol][count[symbol]++] = (uint16_t)r;
 	}
 	for (int m = 0; m < groups; m++) {
 		for (int i = 0; i < 3; i++) {
@@ -61,8 +67,10 @@ int cell_regs_make(int pci, int phich_res, bool phich_ext, int ports, int nprb, 
 	/* PDCCH per CFI: the free REGs of its symbols, through the 32-column interleaver, turned by the PCI. */
 	for (int cfi = 1; cfi <= 3; cfi++) {
 		int m = 0;
+		const int control_symbols = cfi + (nprb <= 10);
+
 		for (int r = 0; r < n; r++) {
-			if (!used[r] && reg[r] / nsc < cfi && m < max) tmp[m++] = reg[r];
+			if (!used[r] && reg[r] / nsc < control_symbols && m < max) tmp[m++] = reg[r];
 		}
 		const int rows = (m - 1) / 32 + 1, dummy = 32 * rows - m;
 		int k = 0;

@@ -32,8 +32,7 @@ enum {
 /* The cell's tables: l20_tables.h's, or lte20_cell_set()'s (any-cell builds). */
 static const uint16_t *pdcch_regs[3] = {l20_pdcch_regs_cfi1, l20_pdcch_regs_cfi2, l20_pdcch_regs_cfi3};
 static const uint16_t *pdcch_nregs = l20_pdcch_nregs, *pcfich_regs = l20_pcfich_regs;
-/* DCI 0/1A bits: 28 at 100 PRB (l20_tables.h), 27 at 75 (none of 36.212's ambiguous sizes). */
-#define dci_bits (15 + L20_RIV_BITS)
+#define dci_bits lte20_dci_1a_bits((unsigned)L20_NPRB)
 #if !CONFIG_LTE_PHY_ANY_CELL
 _Static_assert(15 + 13 == L20_DCI_0_1A_BITS, "DCI 1A size");
 #endif
@@ -44,7 +43,7 @@ int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
 	enum { regs_max = 8 * LTE20_NPRB };
 	static uint16_t (*regs)[regs_max], nregs[3], pcfich[4]; /* 4.8 KB made once, off the internal RAM if it can */
 
-	if (nprb != 75 && nprb != 100) return -ENOTSUP;
+	if (!lte20_fdd_si_width(nprb)) return -ENOTSUP;
 	const int ret = lte20_init(); /* the bin map follows the width */
 
 	if (ret != 0) return ret;
@@ -97,6 +96,17 @@ static void reg_soft(const struct l20_control_state *cs, unsigned reg, float sof
 		return;
 	}
 	const cf rot = conjf(cs->rot[symbol]); /* on the channel instead of the two REs */
+
+	if (L20_ONE) {
+		for (int r = 0; r < 4; ++r) {
+			const cf h = l20_h(cs->h0, cs->first0, k[r]) * rot;
+			const cf value = conjf(h) * l20_at(buf, k[r]);
+
+			soft[2 * r] = crealf(value);
+			soft[2 * r + 1] = cimagf(value);
+		}
+		return;
+	}
 
 	for (int p = 0; p < 2; p++) {
 		const int a = k[2 * p], b = k[2 * p + 1];
@@ -557,7 +567,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	cs->start = start;
 	cs->sf = sf;
 	cs->erased2 = false;
-	for (int l = 0; l < 3; l++) cs->rot[l] = cexpf(-I * l20_cfo_turn(l));
+	for (int l = 0; l < L20_BUFS; l++) cs->rot[l] = cexpf(-I * l20_cfo_turn(l));
 	/* Symbol 0's FFT on the other core while this one resamples symbol 1, then symbol 1's FFT during CRS/PCFICH. */
 	const bool both = (req->want & (LTE20_WANT_DL | LTE20_WANT_UL)) != 0U;
 	bool have1 = false, joined1 = false; /* symbol 1 resampled; its FFT already waited for */
@@ -612,13 +622,14 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 		out->phich = (int8_t)phich(cs, sf, req->phich_prb, req->phich_dmrs, &out->phich_corr);
 	}
 	if (!both) return 0;
-	/* CFI 3 in a two-symbol capture: symbol 2's REGs are erasures (most candidates of 2+ CCEs survive).
+	/* A two-symbol capture treats the third symbol as erasures.
 	 * Symbol 2 is resampled while symbol 1's FFT runs on the other core. */
-	const bool have2 = cfi == 3 && l20_resample(span, start, 2, cs->shift, l20.fft[2]);
+	const int control_symbols = lte20_ctrl_symbols(L20_NPRB, cfi);
+	const bool have2 = control_symbols >= 3 && l20_resample(span, start, 2, cs->shift, l20.fft[2]);
 
-	cs->erased2 = cfi == 3 && !have2;
+	cs->erased2 = control_symbols >= 3 && !have2;
 	if (have1 && !joined1) l20_fft_wait();
-	if (cfi >= 2 && !have1) return -ENODATA;
+	if (control_symbols >= 2 && !have1) return -ENODATA;
 	if (have2) l20_fft_start(l20.fft[2]);
 
 	/* The search; soft bits (6 KB) and scrambling sequence in lte20_init's memory. */
@@ -637,7 +648,8 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 		float p = 0;
 
 		for (int m = 0; m < L20_NCRS; m += 4) {
-			p += crealf(cs->h0[m] * conjf(cs->h0[m])) + crealf(cs->h1[m] * conjf(cs->h1[m]));
+			p += crealf(cs->h0[m] * conjf(cs->h0[m]));
+			if (!L20_ONE) p += crealf(cs->h1[m] * conjf(cs->h1[m]));
 		}
 		p /= (float)(L20_NCRS / 4);
 		s->scale = p > 0.0f ? 64.0f / p : 1.0f;
@@ -646,6 +658,14 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	rate_order(dci_bits + 16, s->order[0]);
 	rate_order(dci2_bits + 16, s->order[1]);
 	if (have2) l20_fft_wait();
+#if CONFIG_LTE_PHY_ANY_CELL
+	/* 1.4 MHz may use a fourth control symbol. This path needs a full subframe capture. */
+	if (control_symbols == 4) {
+		if (!have2 || !l20_resample(span, start, 3, cs->shift, l20.fft[3])) return -ENODATA;
+		l20_fft_start(l20.fft[3]);
+		l20_fft_wait();
+	}
+#endif
 
 	/* Candidates: common space, then the C-RNTI UE space (36.213 9.1.1). */
 	struct { uint8_t cce, level; bool ue; } list[6 + 22] = {0};
