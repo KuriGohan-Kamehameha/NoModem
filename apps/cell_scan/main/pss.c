@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "cell_search.h"
+#include "search_alloc.h"
 
 void fft1024_fwd(float *data); /* lte_phy (esp-dsp radix 4): forward, in place, natural order */
 
@@ -41,8 +42,8 @@ int pss_init(void)
 {
 	if (g_p) return 0;
 	/* The S3 FFT kernel's 64-bit loads drop the low address bits: its buffers must be 8-byte aligned (malloc: 4). */
-	g_p = aligned_alloc(16, sizeof(float) * 2 * 3 * nfft);
-	g_w = aligned_alloc(16, sizeof(float) * 6 * nfft);
+	g_p = search_alloc(sizeof(float) * 2 * 3 * nfft);
+	g_w = search_alloc(sizeof(float) * 6 * nfft);
 	if (!g_p || !g_w) {
 		pss_free();
 		return -1;

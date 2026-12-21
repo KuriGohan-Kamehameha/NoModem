@@ -14,6 +14,7 @@
 
 #include "lte_phy_internal.h"
 #include "scan.h"
+#include "search_alloc.h"
 #include "candidates.h"
 #include "sdr_os.h"
 
@@ -43,7 +44,7 @@ int scan_band(int32_t khz)
 
 int scan_init(void)
 {
-	g_x0 = malloc(sizeof(float) * 4 * 1024);
+	g_x0 = search_alloc(sizeof(float) * 4 * 1024);
 	g_x1 = g_x0 ? g_x0 + 2 * 1024 : NULL;
 	if (!g_x0 || pss_init() != 0) return -ENOMEM;
 	return sdr_phy_worker_start_on(0); /* the SIB1 decoder hands FFTs to the other core */
