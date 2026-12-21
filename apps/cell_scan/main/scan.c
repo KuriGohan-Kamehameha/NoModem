@@ -235,7 +235,7 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 	const unsigned origin_ms = (unsigned)c->sfn * 10 % si->period_ms;
 	const int64_t remaining_us = scan_time_deadline_us - esp_timer_get_time();
 	if (remaining_us <= 0) return;
-	const uint64_t budget_us = remaining_us < INT64_C(26000000) ?
+	const uint64_t budget_us = positioning_request || remaining_us < INT64_C(26000000) ?
 		(uint64_t)remaining_us : UINT64_C(26000000);
 	const uint64_t deadline = sdr_cycles64() + budget_us * 240;
 	uint64_t previous_boundary = 0;

@@ -175,7 +175,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="read full SIB1 console captures and plan clear positioning windows")
     plan.add_argument("logs", nargs="+", type=Path)
-    plan.add_argument("--timeout-ms", type=int, default=26000)
+    plan.add_argument("--timeout-ms", type=int, default=120000)
     inspect = commands.add_parser("decode", help="decode positioning SI console captures")
     inspect.add_argument("logs", nargs="+", type=Path)
     inspect.add_argument("--gps-utc-offset", type=int, help="a verified GPS-minus-UTC offset in seconds")
