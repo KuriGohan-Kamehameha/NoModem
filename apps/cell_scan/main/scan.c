@@ -2,6 +2,7 @@
 /* The scan: per 100 kHz raster point PSS rounds (cell_search.h), SSS for the cell id, then per normal-CP cell
  * the MIB (width, ports, SFN) and for FDD SIB1 (PLMNs, TAC, cell identity, band). Receive only. */
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,30 @@ int scan_init(void)
 }
 
 int scan_diag;
+static int64_t scan_time_deadline_us;
+static bool clock_ready;
+static struct scan_time_reading clock_reading;
+
+void scan_time_begin(int64_t deadline_us)
+{
+	scan_time_deadline_us = deadline_us;
+	clock_ready = false;
+}
+
+bool scan_time_finish(struct scan_time_reading *reading)
+{
+	scan_time_deadline_us = 0;
+	if (!clock_ready) return false;
+	*reading = clock_reading;
+	clock_ready = false;
+	return true;
+}
+
+static bool scan_time_done(void)
+{
+	return scan_time_deadline_us && (clock_ready || esp_timer_get_time() >= scan_time_deadline_us);
+}
+
 
 static int tune_khz(int32_t khz)
 {
@@ -259,6 +284,8 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 	}
 }
 
+#include "sib16_wide_receive.inc"
+
 /* SIB1 over lte20's 40 MS/s subframe capture, timed from the MIB's frame (its first capture finds the
  * pipeline offset and the offset left), then its control region and PDSCH. */
 static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
@@ -288,6 +315,8 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
 		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si) == 0 && c->si.tdd == tdd;
+		if (c->sib1 && scan_time_deadline_us && !scan_time_done())
+			read_sib16(c, frame_start, NULL, &cell);
 		if (len == -ENOMEM) {
 			c->sib1_no_mem = true;
 			break;
@@ -337,6 +366,8 @@ static void details(struct cell *c)
 		if (c->layout == CS_FDD_NORMAL && c->nprb == 50 && c->ports != 1) {
 			esp_sdr_dl_set_cfo(c->xtal_ok ? 0.0f : cfo);
 			read_sib1(c, frame_start, &b);
+			if (c->sib1 && scan_time_deadline_us && !scan_time_done())
+				read_sib16(c, frame_start, &b, NULL);
 		} else if (!c->sib1_no_mem)
 			read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 	}
@@ -354,17 +385,17 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *o
 {
 	const int64_t t = esp_timer_get_time();
 	int n = 0, points = 0, unreachable = 0;
-	for (int r = 0; r < nranges; r++) {
+	for (int r = 0; r < nranges && !scan_time_done(); r++) {
 		P("scan: %ld.%ld - %ld.%ld MHz\n", (long)(ranges[r][0] / 1000), (long)(ranges[r][0] % 1000 / 100),
 		  (long)(ranges[r][1] / 1000), (long)(ranges[r][1] % 1000 / 100));
-		for (int32_t khz = ranges[r][0]; khz <= ranges[r][1] && n < max; khz += 100, points++) {
+		for (int32_t khz = ranges[r][0]; khz <= ranges[r][1] && n < max && !scan_time_done(); khz += 100, points++) {
 			if (tune_khz(khz) != 0) {
 				unreachable++;
 				continue;
 			}
 			struct cell found[6];
 			const int k = pss_round(khz, shifts, found, 6);
-			for (int i = 0; i < k && n < max; i++) {
+			for (int i = 0; i < k && n < max && !scan_time_done(); i++) {
 				/* A cell far off the LO shows at two raster points: the one nearer its offset 0 stays. */
 				int j = 0;
 				while (j < n && !(out[j].pci == found[i].pci && out[j].layout == found[i].layout &&

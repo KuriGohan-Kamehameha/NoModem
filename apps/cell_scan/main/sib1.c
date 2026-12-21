@@ -55,5 +55,8 @@ int sib1_cell(const uint8_t *b, int size, struct sib1_info *out)
 	if (optional & 4) (void)bits(b, size, &pos, 6, &bad); /* p-Max */
 	out->band = (int)bits(b, size, &pos, 6, &bad) + 1; /* 64: a band above 64, in an extension (not read) */
 	out->tdd = (optional & 2) != 0;
+	if (!bad)
+		out->utc_schedule_result = sib16_schedule_read(b, (size_t)size, (unsigned)pos, out->tdd,
+							    &out->utc_schedule);
 	return bad ? -1 : 0;
 }
