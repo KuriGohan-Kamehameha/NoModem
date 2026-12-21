@@ -117,6 +117,14 @@ here. Any key stops a scan early, with the cells found so far. Then try `lock 21
   capture. GNSS reference time is an observation. Clock synchronization
   requires a fresh reference and the relationship to the received frame.
 
+- **LTE SIB24 and NR neighbors.** Save `siscan <MHz> 32` and run
+  `python3 apps/cell_scan/tools/nr_time.py plan <log>` with Pycrate 0.8.1.
+  Run the resulting `siwindow` command to read the CRC-checked LTE SI payload
+  from the extended schedule, then use `nr_time.py carriers <log>` to
+  convert each advertised NR-ARFCN into an SSB frequency. To inspect SIB9's
+  optional UTC field, use `nr_time.py nr-bcch <hex>` on a CRC-checked
+  BCCH-DL-SCH payload obtained with an NR receiver.
+
 <details>
 <summary><b>Full scan example, JSON lines, signal meter</b></summary>
 

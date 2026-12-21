@@ -159,7 +159,7 @@ static void cmd_siscan(char **w, int n)
 	}
 }
 
-static void cmd_pos(char **w, int n)
+static void cmd_si_window(char **w, int n, bool positioning)
 {
 	unsigned long value[7];
 	bool valid = n == 8;
@@ -172,15 +172,15 @@ static void cmd_pos(char **w, int n)
 	    value[1] > 503 || value[2] >= (1UL << 28) || value[3] > 5120 ||
 	    value[4] >= value[3] || value[5] == 0 || value[5] > 40 ||
 	    value[5] > value[3] - value[4] || value[6] == 0 || value[6] > 120000) {
-		P("usage: pos KHZ PCI ECI PERIOD_MS START_MS WINDOW_MS TIMEOUT_MS\n");
+		P("usage: %s KHZ PCI ECI PERIOD_MS START_MS WINDOW_MS TIMEOUT_MS\n", w[0]);
 		return;
 	}
 	const unsigned period = (unsigned)value[3] / 80;
 	if (period == 0 || (period & (period - 1)) || value[3] % 80) {
-		P("pos: invalid SI period\n");
+		P("%s: invalid SI period\n", w[0]);
 		return;
 	}
-	const struct scan_pos_window window = {
+	const struct scan_si_window_request window = {
 		.period_ms = (unsigned)value[3], .start_ms = (unsigned)value[4], .window_ms = (unsigned)value[5],
 		.cell_id = (uint32_t)value[2], .physical_cell_id = (uint16_t)value[1],
 	};
@@ -188,14 +188,16 @@ static void cmd_pos(char **w, int n)
 	const int32_t range[1][2] = {{khz, khz}};
 	uint16_t pci;
 	uint8_t payload[SCAN_SI_MAX_BYTES];
-	scan_pos_si_begin(esp_timer_get_time() + (int64_t)value[6] * 1000, &window, payload, sizeof(payload));
+	scan_si_window_begin(esp_timer_get_time() + (int64_t)value[6] * 1000, &window,
+			     positioning, payload, sizeof(payload));
 	g_n = scan_run(range, 1, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
 	const int size = scan_si_finish(&khz, &pci);
 	if (size <= 0) {
-		P("pos: %s\n", size == -ENOSPC ? "decoded payload exceeds the buffer" : "no positioning SI payload decoded");
+		P("%s: %s\n", w[0], size == -ENOSPC ? "decoded payload exceeds the buffer" :
+		  positioning ? "no positioning SI payload decoded" : "no SI payload decoded");
 		return;
 	}
-	P("pos: khz=%ld pci=%u bytes=%d hex=", (long)khz, (unsigned)pci, size);
+	P("%s: khz=%ld pci=%u bytes=%d hex=", w[0], (long)khz, (unsigned)pci, size);
 	for (int i = 0; i < size; i += 32) {
 		static const char digits[] = "0123456789abcdef";
 		char hex[65];
@@ -238,7 +240,8 @@ static void cmd_xtal(char **w, int n)
 /* The commands that need the radio or the scan buffers (scan_init). */
 static bool needs_radio(const char *c)
 {
-	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "siscan") || !strcmp(c, "pos") || !strcmp(c, "lock") ||
+	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "siscan") || !strcmp(c, "pos") ||
+	       !strcmp(c, "siwindow") || !strcmp(c, "lock") ||
 	       !strcmp(c, "selftest") || !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
@@ -251,7 +254,8 @@ static bool run(char **w, int n)
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "timescan")) cmd_timescan(w, n);
 	else if (!strcmp(w[0], "siscan")) cmd_siscan(w, n);
-	else if (!strcmp(w[0], "pos")) cmd_pos(w, n);
+	else if (!strcmp(w[0], "pos")) cmd_si_window(w, n, true);
+	else if (!strcmp(w[0], "siwindow")) cmd_si_window(w, n, false);
 	else if (!strcmp(w[0], "time") && n == 1) cmd_time();
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
@@ -292,7 +296,7 @@ static void scan_task(void *arg)
 	g_start_rc = rc;
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], lock <MHz> [PCI], xtal [clear], "
-	       "selftest, diag <MHz>, timescan <band | from to>, time, siscan <MHz> <entry>\n", (long)ppb,
+	       "selftest, diag <MHz>, timescan <band | from to>, time, siscan <MHz> <entry>, pos, siwindow\n", (long)ppb,
 	       g_stored ? "stored" : "not measured yet");
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);
