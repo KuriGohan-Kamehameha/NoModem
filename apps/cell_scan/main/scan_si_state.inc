@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-#define NOMODEM_SI_MAX_BYTES 768
 
 static int64_t scan_time_deadline_us;
 static bool clock_ready;
@@ -54,10 +53,8 @@ static bool scan_time_done(void)
 	return scan_time_deadline_us && (clock_ready || raw_si_result != 0 || esp_timer_get_time() >= scan_time_deadline_us);
 }
 
-static void scan_store_si(const struct cell *c, const uint8_t *bytes, size_t length)
+static void scan_store_bcch(const struct cell *c, const uint8_t *bytes, size_t length)
 {
-	/* BCCH-DL-SCH, c1, SystemInformation-r8. Do not deliver SIB1 here. */
-	if (length < 2 || (bytes[0] & 0xe0U) != 0) return;
 	if (length > raw_si_capacity) {
 		raw_si_result = -ENOSPC;
 		return;
@@ -66,4 +63,15 @@ static void scan_store_si(const struct cell *c, const uint8_t *bytes, size_t len
 	raw_si_frequency_khz = c->khz;
 	raw_si_pci = (uint16_t)c->pci;
 	raw_si_result = (int)length;
+}
+
+static void scan_store_sib1(const struct cell *c, const uint8_t *bytes, size_t length)
+{
+	if (selected_si == SCAN_SI_SIB1 && c->sib1) scan_store_bcch(c, bytes, length);
+}
+
+static void scan_store_si(const struct cell *c, const uint8_t *bytes, size_t length)
+{
+	/* BCCH-DL-SCH, c1, SystemInformation-r8. */
+	if (length >= 2 && (bytes[0] & 0xe0U) == 0) scan_store_bcch(c, bytes, length);
 }

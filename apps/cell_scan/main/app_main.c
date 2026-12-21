@@ -130,13 +130,13 @@ static void cmd_siscan(char **w, int n)
 	float mhz = n == 3 ? strtof(w[1], &mhz_end) : 0;
 	long entry = n == 3 ? strtol(w[2], &entry_end, 10) : -1;
 	if (n != 3 || !(mhz >= 1840.0f && mhz <= 2780.0f) || *mhz_end != '\0' ||
-	    entry < 0 || entry >= 32 || *entry_end != '\0') {
-		P("usage: siscan <MHz> <entry 0-31>\n");
+	    entry < 0 || entry > SCAN_SI_SIB1 || *entry_end != '\0') {
+		P("usage: siscan <MHz> <entry 0-32>\n");
 		return;
 	}
 	int32_t khz = mhz_to_khz(w[1]);
 	const int32_t range[1][2] = {{khz, khz}};
-	uint8_t payload[768];
+	uint8_t payload[SCAN_SI_MAX_BYTES];
 	uint16_t pci;
 	scan_si_begin(esp_timer_get_time() + INT64_C(120000000), (unsigned)entry, payload, sizeof(payload));
 	g_n = scan_run(range, 1, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);

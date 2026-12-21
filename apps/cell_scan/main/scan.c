@@ -212,6 +212,7 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 		uint8_t payload[128];
 		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, 5, payload, sizeof(payload));
 		c->sib1 = len > 0 && sib1_cell_for_window(payload, len, &c->si, selected_si) == 0;
+		scan_store_sib1(c, payload, len > 0 ? (size_t)len : 0);
 	}
 }
 
@@ -240,7 +241,7 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 	int64_t previous_ms = 0;
 	unsigned captures = 0, blocks = 0;
 	bool unstamped = false;
-	uint8_t payload[NOMODEM_SI_MAX_BYTES];
+	uint8_t payload[SCAN_SI_MAX_BYTES];
 
 	/* Start the next sweep at the first offset that yielded time. */
 	unsigned first_offset = 0;

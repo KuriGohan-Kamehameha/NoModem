@@ -104,8 +104,9 @@ here. Any key stops a scan early, with the cells found so far. Then try `lock 21
 
 - **Scheduled system information.** `siscan <MHz> <entry>` prints the CRC-checked
   BCCH-DL-SCH frame for a zero-based entry in SIB1's schedulingInfoList. Entry
-  zero includes SIB2. Hex is printed in chunks and can be concatenated for a
-  UPER RRC decoder.
+  zero includes SIB2. Use entry 32 to read SIB1 itself and see what the cell
+  schedules. Hex is printed in chunks and can be concatenated for a UPER RRC
+  decoder.
 
 <details>
 <summary><b>Full scan example, JSON lines, signal meter</b></summary>

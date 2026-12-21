@@ -55,6 +55,8 @@ struct scan_time_reading {
 };
 void scan_time_begin(int64_t deadline_us);
 bool scan_time_finish(struct scan_time_reading *reading);
+#define SCAN_SI_MAX_BYTES 768
+#define SCAN_SI_SIB1 32
 void scan_si_begin(int64_t deadline_us, unsigned entry, uint8_t *buffer, size_t capacity);
 int scan_si_finish(int32_t *frequency_khz, uint16_t *pci);
 int scan_init(void);
