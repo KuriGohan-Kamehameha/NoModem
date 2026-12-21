@@ -90,6 +90,24 @@ def plan_windows(payload, khz, pci, timeout_ms):
     return {"khz": khz, "pci": pci, "cell_id": cell_id, "positioning_windows": windows}
 
 
+def lte_time_relations(reference):
+    relations = []
+    for cell in reference.get("gnss-ReferenceTimeForCells", []):
+        network = cell["networkTime"]
+        rat, identity = network["cellID"]
+        if rat != "eUTRA":
+            continue
+        phase = (network["secondsFromFrameStructureStart"] * 1_000_000_000 +
+                 network["fractionalSecondsFromFrameStructureStart"] * 250)
+        if phase >= 10_240_000_000:
+            raise ValueError("LTE reference phase is outside the SFN cycle")
+        relations.append({"pci": identity["physCellId"], "earfcn": identity["earfcn"],
+                          "sfn_cycle_phase_ns": phase,
+                          "time_uncertainty_code": cell.get("referenceTimeUnc"),
+                          "frame_drift_code": network.get("frameDrift")})
+    return relations
+
+
 def decode_assistance(kind, container, gps_utc_offset):
     envelope = decode(ASSISTANCE, container)
     result = {"type": kind}
@@ -110,7 +128,7 @@ def decode_assistance(kind, container, gps_utc_offset):
         seconds = system["gnss-TimeOfDay"]
         millis = system.get("gnss-TimeOfDayFrac-msec", 0)
         result.update(gnss=gnss, day=day, seconds=seconds, milliseconds=millis,
-                      air_timing_references=len(time.get("gnss-ReferenceTimeForCells", [])))
+                      lte_time_relations=lte_time_relations(time))
         if gps_utc_offset is not None and gnss == "gps":
             stamp = GPS_EPOCH + timedelta(days=day, seconds=seconds - gps_utc_offset, milliseconds=millis)
             result["utc_reference"] = stamp.isoformat()
