@@ -94,6 +94,13 @@ here. Any key stops a scan early, with the cells found so far. Then try `lock 21
 - **Empty table?** Go near a window, try the other bands (`scan 3`, `scan 7`, or `scan` for all), and run
   `selftest`: if it says `0 wrong`, the board is fine and there is just no cell in reach.
 - **Live signal:** `lock <MHz>` prints the signal every second: handy to place the antenna.
+- **Broadcast UTC:** `timescan <band>` or `timescan <from MHz> <to MHz>` looks for
+  two advancing SIB16 samples from the same cell within a two-minute search.
+  `time` estimates the current Unix time from the last received anchor and the
+  ESP32's monotonic clock. The scanner leaves the system clock under your control.
+  This uses the 10 MHz FDD two-port receive path. A cell must schedule SIB16
+  and include its optional UTC field. Messages with an earlier inline SIB are
+  skipped. Broadcast UTC is unauthenticated.
 
 <details>
 <summary><b>Full scan example, JSON lines, signal meter</b></summary>

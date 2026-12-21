@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "cell_search.h"
+#include "sib16.h"
 
 struct sib1_info {
 	int nplmn, band;
@@ -15,6 +16,8 @@ struct sib1_info {
 	} plmn[6];
 	unsigned tac, cell_id;
 	bool barred, tdd;
+	int utc_schedule_result;
+	struct sib16_schedule utc_schedule;
 };
 int sib1_cell(const uint8_t *b, int size, struct sib1_info *out);
 
@@ -43,6 +46,14 @@ void scan_lock(int32_t khz, int pci, int shifts);
 void scan_selftest(void);
 /* Non-zero: the scan prints each burst (power, PSS per root), each SSS verdict and each MIB try (`diag`). */
 extern int scan_diag;
+struct scan_time_reading {
+	int64_t unix_ms;
+	int64_t monotonic_us;
+	int32_t frequency_khz;
+	uint16_t physical_cell_id;
+};
+void scan_time_begin(int64_t deadline_us);
+bool scan_time_finish(struct scan_time_reading *reading);
 int scan_init(void);
 /* The band of a downlink frequency (the common one when bands overlap), 0 if none. */
 int scan_band(int32_t khz);

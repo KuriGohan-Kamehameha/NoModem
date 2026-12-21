@@ -1,0 +1,159 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include "sib16.h"
+
+struct per_reader {
+    const uint8_t *data;
+    size_t bits;
+    size_t pos;
+    bool invalid;
+};
+
+static uint64_t read_bits(struct per_reader *reader, unsigned count)
+{
+    if (count > 64 || reader->pos > reader->bits || count > reader->bits - reader->pos) {
+        reader->invalid = true;
+        return 0;
+    }
+    uint64_t value = 0;
+    for (unsigned n = 0; n < count; ++n) {
+        size_t bit = reader->pos++;
+        value = (value << 1) | ((reader->data[bit / 8] >> (7 - bit % 8)) & 1U);
+    }
+    return value;
+}
+
+/* UPER length determinants. LTE downlink transport blocks cannot hold a fragment. */
+static unsigned read_length(struct per_reader *reader)
+{
+    unsigned first = (unsigned)read_bits(reader, 8);
+    if (first < 128) return first;
+    if (first < 192) return ((first & 63) << 8) | (unsigned)read_bits(reader, 8);
+    reader->invalid = true;
+    return 0;
+}
+
+static uint64_t read_extension_index(struct per_reader *reader)
+{
+    if (!read_bits(reader, 1)) return read_bits(reader, 6);
+    unsigned bytes = read_length(reader);
+    if (bytes > 4 || bytes == 0) {
+        reader->invalid = true;
+        return 0;
+    }
+    return read_bits(reader, bytes * 8);
+}
+
+static bool read_open_type(struct per_reader *reader, struct per_reader *value)
+{
+    size_t length_bits = (size_t)read_length(reader) * 8;
+    if (reader->invalid || reader->pos > reader->bits || length_bits > reader->bits - reader->pos)
+        return false;
+    *value = *reader;
+    reader->pos += length_bits;
+    value->bits = reader->pos;
+    return true;
+}
+
+int sib16_schedule_read(const uint8_t *data, size_t size, unsigned bit_offset,
+                        bool tdd, struct sib16_schedule *out)
+{
+    static const unsigned windows_ms[] = {1, 2, 5, 10, 15, 20, 40};
+    if (!data || !out || size > SIZE_MAX / 8) return SIB16_INVALID;
+    *out = (struct sib16_schedule){0};
+    struct per_reader reader = {data, size * 8, bit_offset, false};
+    unsigned items = (unsigned)read_bits(&reader, 5) + 1;
+    unsigned index = 0;
+    unsigned period_ms = 0;
+    for (unsigned i = 0; i < items && !reader.invalid; ++i) {
+        unsigned period = (unsigned)read_bits(&reader, 3);
+        if (period == 7) return SIB16_INVALID;
+        unsigned mapped = (unsigned)read_bits(&reader, 5);
+        for (unsigned j = 0; j < mapped && !reader.invalid; ++j) {
+            if (read_bits(&reader, 1)) {
+                (void)read_extension_index(&reader);
+            } else if (read_bits(&reader, 4) == 13) { /* SIB-Type: sibType16-v1130 */
+                if (period_ms) return SIB16_INVALID;
+                index = i;
+                period_ms = 80U << period;
+            }
+        }
+    }
+    if (tdd) (void)read_bits(&reader, 7); /* TDD-Config root fields */
+    unsigned window = (unsigned)read_bits(&reader, 3);
+    (void)read_bits(&reader, 5); /* systemInfoValueTag */
+    if (reader.invalid || window >= sizeof(windows_ms) / sizeof(windows_ms[0])) return SIB16_INVALID;
+    if (!period_ms) return SIB16_ABSENT;
+    unsigned width = windows_ms[window];
+    unsigned start = index * width;
+    if (start + width > period_ms) return SIB16_INVALID;
+    *out = (struct sib16_schedule){period_ms, start, width};
+    return SIB16_FOUND;
+}
+
+static int read_time_info(struct per_reader *reader, struct sib16_time *out)
+{
+    (void)read_bits(reader, 1); /* SIB16 extension presence */
+    bool has_time = read_bits(reader, 1) != 0;
+    bool has_late_extension = read_bits(reader, 1) != 0;
+    if (reader->invalid) return SIB16_INVALID;
+    if (!has_time) return SIB16_NO_TIME;
+    unsigned optional = (unsigned)read_bits(reader, 3);
+    out->utc_10ms = read_bits(reader, 39);
+    if (optional & 4) (void)read_bits(reader, 2); /* Daylight saving time */
+    out->has_leap_seconds = (optional & 2) != 0;
+    if (out->has_leap_seconds) out->gps_leap_seconds = (int)read_bits(reader, 8) - 127;
+    if (optional & 1) (void)read_bits(reader, 7); /* Local time offset */
+    struct per_reader late_extension;
+    if (has_late_extension && !read_open_type(reader, &late_extension)) return SIB16_INVALID;
+    return reader->invalid ? SIB16_INVALID : SIB16_FOUND;
+}
+
+int sib16_time_read(const uint8_t *data, size_t size, struct sib16_time *out)
+{
+    if (!data || !out || size > SIZE_MAX / 8) return SIB16_INVALID;
+    *out = (struct sib16_time){0};
+    struct per_reader reader = {data, size * 8, 0, false};
+    if (read_bits(&reader, 3) != 0) return SIB16_ABSENT; /* BCCH, c1, legacy SystemInformation */
+    (void)read_bits(&reader, 1); /* nonCriticalExtension presence */
+    unsigned count = (unsigned)read_bits(&reader, 5) + 1;
+    for (unsigned i = 0; i < count && !reader.invalid; ++i) {
+        if (!read_bits(&reader, 1)) {
+            if (read_bits(&reader, 4) > 9 || reader.invalid) return SIB16_INVALID;
+            /* SIB2–11 are inline UPER and require their own schemas to skip. */
+            return SIB16_INLINE_SIB;
+        }
+        uint64_t index = read_extension_index(&reader);
+        struct per_reader value;
+        if (!read_open_type(&reader, &value)) return SIB16_INVALID;
+        if (index == 4) return read_time_info(&value, out); /* sib16-v1130 open type */
+    }
+    return reader.invalid ? SIB16_INVALID : SIB16_ABSENT;
+}
+
+bool sib16_unix_ms(const struct sib16_time *sample, int64_t *unix_ms)
+{
+    /* TS 36.331 counts elapsed UTC including inserted seconds. Compare the raw
+     * count with each effective UTC boundary, shifted by the preceding leaps. */
+    static const uint32_t leap_effective_unix[] = {
+        78796800, 94694400, 126230400, 157766400, 189302400, 220924800, 252460800,
+        283996800, 315532800, 362793600, 394329600, 425865600, 489024000, 567993600,
+        631152000, 662688000, 709948800, 741484800, 773020800, 820454400, 867715200,
+        915148800, 1136073600, 1230768000, 1341100800, 1435708800, 1483228800,
+    };
+    if (!sample || !unix_ms || sample->utc_10ms >= (UINT64_C(1) << 39)) return false;
+    int64_t nominal_ms = (int64_t)sample->utc_10ms * 10 - INT64_C(2208988800000);
+    int leaps = 0;
+    if (sample->has_leap_seconds && nominal_ms >= INT64_C(315964809000)) {
+        if (sample->gps_leap_seconds < 0 || sample->gps_leap_seconds > 100) return false;
+        leaps = sample->gps_leap_seconds + 9;
+    } else {
+        for (size_t i = 0; i < sizeof(leap_effective_unix) / sizeof(leap_effective_unix[0]); ++i) {
+            int64_t boundary = ((int64_t)leap_effective_unix[i] + leaps) * 1000;
+            if (nominal_ms < boundary) break;
+            if (nominal_ms < boundary + 1000) return false; /* POSIX has no distinct 23:59:60. */
+            ++leaps;
+        }
+    }
+    *unix_ms = nominal_ms - (int64_t)leaps * 1000;
+    return true;
+}

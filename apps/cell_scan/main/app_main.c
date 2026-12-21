@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* cell_scan: receive only. Lists the LTE cells the board hears (scan.c) and measures the board's crystal against
  * them; console commands on the "scan" task (core 1). */
+#include <inttypes.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "esp_idf_version.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 
 #include <esp_sdr/esp_sdr.h>
 
@@ -23,6 +25,8 @@ static struct cell g_cells[SCAN_CELLS_MAX];
 static int g_n = -1;		/* cells of the last scan, -1: none yet */
 static bool g_stored;		/* the crystal value came from NVS */
 static int g_start_rc = -1;	/* scan_task's start: 0 once the radio and the scan buffers are up */
+static bool g_time_valid;
+static struct scan_time_reading g_time;
 
 /* Every FDD band the radio reaches (1840-2780 MHz), as kHz ranges. */
 static const int32_t all_ranges[][2] = {
@@ -87,6 +91,49 @@ static void cmd_scan(char **w, int n)
 	calibrate();
 }
 
+static bool time_scan_args(char **w, int n)
+{
+	if (n == 2) {
+		char *end;
+		long band = strtol(w[1], &end, 10);
+		return end != w[1] && *end == '\0' && band >= 1 && band <= 88;
+	}
+	if (n != 3) return false;
+	char *first_end, *last_end;
+	float first = strtof(w[1], &first_end);
+	float last = strtof(w[2], &last_end);
+	return first_end != w[1] && *first_end == '\0' && last_end != w[2] && *last_end == '\0' &&
+	       first >= 1840.0f && last <= 2780.0f && first <= last;
+}
+
+static void cmd_timescan(char **w, int n)
+{
+	if (!time_scan_args(w, n)) {
+		P("usage: timescan <band | from MHz to MHz>\n");
+		return;
+	}
+	scan_time_begin(esp_timer_get_time() + INT64_C(120000000));
+	cmd_scan(w, n);
+	if (scan_time_finish(&g_time)) {
+		g_time_valid = true;
+		P("timescan: UTC anchor at %ld.%ld MHz PCI %u\n", (long)(g_time.frequency_khz / 1000),
+		  (long)(g_time.frequency_khz % 1000 / 100), (unsigned)g_time.physical_cell_id);
+	} else {
+		P("timescan: no consistent SIB16 UTC received\n");
+	}
+}
+
+static void cmd_time(void)
+{
+	if (!g_time_valid) {
+		P("time: no SIB16 anchor; run timescan <band | from MHz to MHz>\n");
+		return;
+	}
+	int64_t elapsed_ms = (esp_timer_get_time() - g_time.monotonic_us) / 1000;
+	P("time: unix_ms=%" PRId64 " anchor_unix_ms=%" PRId64 " elapsed_ms=%" PRId64 " (SIB16)\n",
+	  g_time.unix_ms + elapsed_ms, g_time.unix_ms, elapsed_ms);
+}
+
 /* xtal: the stored crystal value; xtal clear: forget it (the next scan measures again). */
 static void cmd_xtal(char **w, int n)
 {
@@ -104,8 +151,8 @@ static void cmd_xtal(char **w, int n)
 /* The commands that need the radio or the scan buffers (scan_init). */
 static bool needs_radio(const char *c)
 {
-	return !strcmp(c, "scan") || !strcmp(c, "lock") || !strcmp(c, "selftest") || !strcmp(c, "diag") ||
-	       !strcmp(c, "gain");
+	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "lock") ||
+	       !strcmp(c, "selftest") || !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
 static bool run(char **w, int n)
@@ -115,6 +162,8 @@ static bool run(char **w, int n)
 		return true;
 	}
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
+	else if (!strcmp(w[0], "timescan")) cmd_timescan(w, n);
+	else if (!strcmp(w[0], "time") && n == 1) cmd_time();
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
 	else if (!strcmp(w[0], "xtal")) cmd_xtal(w, n);
@@ -154,7 +203,8 @@ static void scan_task(void *arg)
 	g_start_rc = rc;
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], lock <MHz> [PCI], xtal [clear], "
-	       "selftest, diag <MHz>\n", (long)ppb, g_stored ? "stored" : "not measured yet");
+	       "selftest, diag <MHz>, timescan <band | from to>, time\n", (long)ppb,
+	       g_stored ? "stored" : "not measured yet");
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);
 }
