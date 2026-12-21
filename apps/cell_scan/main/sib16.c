@@ -54,6 +54,128 @@ static bool read_open_type(struct per_reader *reader, struct per_reader *value)
     return true;
 }
 
+enum rrc_rule_kind {
+    RRC_SCALAR,
+    RRC_BITS,
+    RRC_BYTES,
+    RRC_VARIABLE_BITS,
+    RRC_VARIABLE_BYTES,
+    RRC_LIST,
+    RRC_SEQUENCE,
+    RRC_CHOICE,
+};
+
+struct rrc_rule {
+    enum rrc_rule_kind kind;
+    uint16_t minimum;
+    uint16_t maximum;
+    bool extensible;
+    uint16_t first_child;
+    uint8_t child_count;
+};
+
+struct rrc_child {
+    uint8_t rule;
+    bool optional;
+};
+
+#include "sib_rrc_roots.inc"
+
+static bool skip_bits(struct per_reader *reader, size_t count)
+{
+    if (reader->invalid || reader->pos > reader->bits || count > reader->bits - reader->pos) {
+        reader->invalid = true;
+        return false;
+    }
+    reader->pos += count;
+    return true;
+}
+
+static unsigned read_constrained(struct per_reader *reader, unsigned maximum)
+{
+    unsigned width = 0;
+    for (unsigned bound = maximum; bound != 0; bound >>= 1) ++width;
+    unsigned value = (unsigned)read_bits(reader, width);
+    if (value > maximum) reader->invalid = true;
+    return value;
+}
+
+static bool skip_open_type(struct per_reader *reader)
+{
+    struct per_reader ignored;
+    return read_open_type(reader, &ignored);
+}
+
+static bool skip_extensions(struct per_reader *reader)
+{
+    uint64_t count_minus_one = read_extension_index(reader);
+    if (reader->invalid || count_minus_one >= reader->bits - reader->pos) return false;
+    size_t count = (size_t)count_minus_one + 1;
+    struct per_reader bitmap = *reader;
+    if (!skip_bits(reader, count)) return false;
+
+    /* Each present addition, including an extension addition group, has its
+     * own length delimiter. Unknown releases can therefore be skipped. */
+    for (size_t i = 0; i < count; ++i) {
+        if (read_bits(&bitmap, 1) && !skip_open_type(reader)) return false;
+    }
+    return true;
+}
+
+static bool skip_rrc_rule(struct per_reader *reader, unsigned rule_id, unsigned depth)
+{
+    if (reader->invalid || depth > 16) return false;
+    const struct rrc_rule *rule = &rrc_rules[rule_id];
+    bool extended = rule->extensible && read_bits(reader, 1);
+    if (reader->invalid) return false;
+
+    switch (rule->kind) {
+    case RRC_SCALAR:
+        if (extended) (void)read_extension_index(reader); /* Extensible ENUMERATED. */
+        else (void)read_constrained(reader, rule->maximum);
+        return !reader->invalid;
+    case RRC_BITS:
+    case RRC_BYTES:
+    case RRC_VARIABLE_BITS:
+    case RRC_VARIABLE_BYTES: {
+        bool variable = rule->kind == RRC_VARIABLE_BITS || rule->kind == RRC_VARIABLE_BYTES;
+        unsigned length = variable ? read_length(reader) :
+            rule->minimum + read_constrained(reader, rule->maximum - rule->minimum);
+        unsigned unit = rule->kind == RRC_BYTES || rule->kind == RRC_VARIABLE_BYTES ? 8 : 1;
+        return skip_bits(reader, (size_t)length * unit);
+    }
+    case RRC_LIST: {
+        unsigned count = rule->minimum + read_constrained(reader, rule->maximum - rule->minimum);
+        for (unsigned i = 0; i < count; ++i) {
+            if (!skip_rrc_rule(reader, rrc_children[rule->first_child].rule, depth + 1)) return false;
+        }
+        return !reader->invalid;
+    }
+    case RRC_SEQUENCE: {
+        struct per_reader options = *reader;
+        unsigned count = 0;
+        for (unsigned i = 0; i < rule->child_count; ++i)
+            count += rrc_children[rule->first_child + i].optional;
+        if (!skip_bits(reader, count)) return false;
+        for (unsigned i = 0; i < rule->child_count; ++i) {
+            const struct rrc_child *child = &rrc_children[rule->first_child + i];
+            if ((!child->optional || read_bits(&options, 1)) &&
+                !skip_rrc_rule(reader, child->rule, depth + 1)) return false;
+        }
+        return !extended || skip_extensions(reader);
+    }
+    case RRC_CHOICE:
+        if (extended) {
+            (void)read_extension_index(reader);
+            return skip_open_type(reader);
+        }
+        unsigned choice = read_constrained(reader, rule->child_count - 1);
+        return !reader->invalid &&
+            skip_rrc_rule(reader, rrc_children[rule->first_child + choice].rule, depth + 1);
+    }
+    return false;
+}
+
 int sib16_schedule_read(const uint8_t *data, size_t size, unsigned bit_offset,
                         bool tdd, struct sib16_schedule *out)
 {
@@ -118,9 +240,10 @@ int sib16_time_read(const uint8_t *data, size_t size, struct sib16_time *out)
     unsigned count = (unsigned)read_bits(&reader, 5) + 1;
     for (unsigned i = 0; i < count && !reader.invalid; ++i) {
         if (!read_bits(&reader, 1)) {
-            if (read_bits(&reader, 4) > 9 || reader.invalid) return SIB16_INVALID;
-            /* SIB2–11 are inline UPER and require their own schemas to skip. */
-            return SIB16_INLINE_SIB;
+            unsigned type = (unsigned)read_bits(&reader, 4);
+            if (type >= sizeof(rrc_inline_sibs) ||
+                !skip_rrc_rule(&reader, rrc_inline_sibs[type], 0)) return SIB16_INVALID;
+            continue;
         }
         uint64_t index = read_extension_index(&reader);
         struct per_reader value;

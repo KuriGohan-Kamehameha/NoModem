@@ -99,8 +99,8 @@ here. Any key stops a scan early, with the cells found so far. Then try `lock 21
   `time` estimates the current Unix time from the last received anchor and the
   ESP32's monotonic clock. The scanner leaves the system clock under your control.
   This uses the 10 MHz FDD two-port receive path. A cell must schedule SIB16
-  and include its optional UTC field. Messages with an earlier inline SIB are
-  skipped. Broadcast UTC is unauthenticated.
+  and include its optional UTC field. The decoder also finds SIB16 after
+  other SIBs in the same SI message. Broadcast UTC is unauthenticated.
 
 <details>
 <summary><b>Full scan example, JSON lines, signal meter</b></summary>

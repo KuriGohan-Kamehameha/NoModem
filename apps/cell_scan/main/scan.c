@@ -255,7 +255,6 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 	uint64_t previous_boundary = 0;
 	int64_t previous_ms = 0;
 	unsigned captures = 0, blocks = 0;
-	bool packed = false;
 	bool unstamped = false;
 	uint8_t payload[512];
 
@@ -277,7 +276,6 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 		++blocks;
 		struct sib16_time time;
 		const int result = sib16_time_read(payload, (size_t)len, &time);
-		if (result == SIB16_INLINE_SIB) packed = true;
 		if (result == SIB16_NO_TIME) unstamped = true;
 		int64_t utc_ms;
 		if (result != SIB16_FOUND || !sib16_unix_ms(&time, &utc_ms)
@@ -308,8 +306,7 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 		first_offset = (offset + si->window_ms - (attempts + 1) % si->window_ms) % si->window_ms;
 	}
 	P("SIB16: %u captures, %u CRC-checked SI blocks; %s\n", captures, blocks,
-	  previous_boundary ? "only one consistent sample" : unstamped ? "time field absent" :
-	  packed ? "needs full SI decoding" : "no usable UTC sample");
+	  previous_boundary ? "only one consistent sample" : unstamped ? "time field absent" : "no usable UTC sample");
 }
 
 /* The capture at 16 MS/s folds everything k * 16 MHz from the LO onto it: a strong cell 16, 32 or 48 MHz away shows

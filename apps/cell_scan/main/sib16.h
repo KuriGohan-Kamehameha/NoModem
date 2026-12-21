@@ -22,7 +22,6 @@ enum sib16_result {
     SIB16_INVALID = -1,
     SIB16_ABSENT,
     SIB16_FOUND,
-    SIB16_INLINE_SIB,
     SIB16_NO_TIME,
 };
 

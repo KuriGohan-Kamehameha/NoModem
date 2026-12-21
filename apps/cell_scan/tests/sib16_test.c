@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "scan.h"
+#include "sib16_packed_vectors.inc"
 
 /* BCCH-DL-SCH UPER fixtures encoded by pycrate's LTE RRC schema. */
 static size_t unhex(const char *hex, uint8_t *bytes)
@@ -17,8 +18,33 @@ static size_t unhex(const char *hex, uint8_t *bytes)
     return count;
 }
 
+static void check_packed(void)
+{
+    static const struct {
+        const uint8_t *data;
+        size_t size;
+    } cases[] = {
+        {packed_sib_2, sizeof(packed_sib_2)}, {packed_sib_3, sizeof(packed_sib_3)},
+        {packed_sib_4, sizeof(packed_sib_4)}, {packed_sib_5, sizeof(packed_sib_5)},
+        {packed_sib_6, sizeof(packed_sib_6)}, {packed_sib_7, sizeof(packed_sib_7)},
+        {packed_sib_8, sizeof(packed_sib_8)}, {packed_sib_9, sizeof(packed_sib_9)},
+        {packed_sib_10, sizeof(packed_sib_10)}, {packed_sib_11, sizeof(packed_sib_11)},
+        {packed_all_roots, sizeof(packed_all_roots)},
+    };
+    struct sib16_time sample;
+    int64_t unix_ms;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        assert(sib16_time_read(cases[i].data, cases[i].size, &sample) == SIB16_FOUND);
+        assert(sib16_unix_ms(&sample, &unix_ms) && unix_ms == INT64_C(1797825897290));
+        for (size_t prefix = 0; prefix < cases[i].size; ++prefix)
+            assert(sib16_time_read(cases[i].data, prefix, &sample) == SIB16_INVALID);
+    }
+    assert(sib16_time_read(packed_without_time, sizeof(packed_without_time), &sample) == SIB16_ABSENT);
+}
+
 int main(void)
 {
+    check_packed();
     uint8_t bytes[64];
     struct sib1_info cell;
     size_t len = unhex("404c0ae410078000303982830808085b46", bytes);
@@ -51,7 +77,8 @@ int main(void)
     len = unhex("00c1008042042f7529e846b4915600", bytes);
     assert(sib16_time_read(bytes, len, &sample) == SIB16_FOUND);
     len = unhex("009d0d51154d5210217ba94f4235a48ab0", bytes);
-    assert(sib16_time_read(bytes, len, &sample) == SIB16_INLINE_SIB);
+    assert(sib16_time_read(bytes, len, &sample) == SIB16_FOUND);
+    assert(sib16_unix_ms(&sample, &unix_ms) && unix_ms == INT64_C(1797825897290));
     len = unhex("0042008000", bytes);
     assert(sib16_time_read(bytes, len, &sample) == SIB16_NO_TIME);
     puts("SIB16 schedule, open type, UTC conversion, and truncated input checks passed");
