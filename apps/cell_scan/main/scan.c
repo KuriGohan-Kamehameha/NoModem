@@ -172,22 +172,23 @@ static uint64_t next_sf(uint64_t frame_start, unsigned period, unsigned phase)
  * CRS, coherence >= 0.8 as phy10's read_mib; else the PSS's estimate stands). 1, 0 (none), or -errno. */
 static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_burst *b, float *cfo, bool *precise)
 {
+	*precise = false;
 	for (int attempt = 0; attempt < 6; attempt++) {
-		int start, fst, sf;
-		float coh;
+		int start, fst = -1, sf = -1;
+		float coh = 0.0f;
 		const uint64_t at = next_sf(*frame_start, 10, 0);
 		if (capture_sf(at, b, &start) != 0) continue;
 		esp_sdr_dl_set_cfo(0.0f);
-		*precise = esp_sdr_dl_sync(b->words, (int)b->count, &fst, &sf, &coh, NULL) == 0 && sf == 0 &&
-			   coh >= 0.8f && abs(fst - start) < 40;
-		if (*precise) start = fst;
+		const bool precise_sync = esp_sdr_dl_sync(b->words, (int)b->count, &fst, &sf, &coh, NULL) == 0 &&
+					  sf == 0 && coh >= 0.8f && abs(fst - start) < 40;
+		if (precise_sync) start = fst;
 		else esp_sdr_dl_set_cfo(0.0f);
 		struct esp_sdr_mib mib;
 		const int mrc = esp_sdr_mib_decode(b->words, (int)b->count, start, &mib);
 		if (scan_diag)
 			P("diag   MIB try %d: sync %s (sf %d coherence %.2f, start %d vs %d), cfo %+.0f Hz, decode %d\n", attempt,
-			  *precise ? "precise" : "not used", sf, coh, fst, start, esp_sdr_dl_get_cfo(), mrc);
-		if (mrc != 1) continue;
+			  precise_sync ? "precise" : "not used", sf, coh, fst, start, esp_sdr_dl_get_cfo(), mrc);
+		if (mrc != 1 || mib.nprb <= 0) continue;
 		*frame_start = at;
 		*cfo = esp_sdr_dl_get_cfo();
 		c->nprb = mib.nprb;
@@ -195,6 +196,7 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 		c->sfn = mib.sfn;
 		if (mib.nprb == 50 && mib.ports == 2 && esp_sdr_cell_regs_build(c->pci, mib.phich_res, mib.phich_ext) != 0)
 			return -EINVAL;
+		*precise = precise_sync;
 		return 1;
 	}
 	return 0;
