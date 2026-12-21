@@ -29,6 +29,7 @@ extern int l20_nprb;
 #define L20_ADV 12            /* FFT window start, 30.72 MS/s samples inside the cyclic prefix */
 /* The cell's PCI and antenna ports: LTE20_PCI and 2, or set by lte20_cell_set() (any-cell builds). */
 extern int l20_pci, l20_ports;
+extern bool l20_tdd;
 #define L20_VSHIFT (l20_pci % 6)
 #if CONFIG_LTE_PHY_ANY_CELL
 #define L20_FOUR (l20_ports == 4)

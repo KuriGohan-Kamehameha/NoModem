@@ -25,6 +25,8 @@ struct cell {
 	float signal_db, snr_db, cfo_hz, sss;
 	uint64_t t_pss;		/* cycle at the useful PSS; sf identifies the half-frame */
 	int nprb, ports, sfn;	/* nprb 0: no MIB */
+	int phich_res;
+	bool phich_ext;
 	int32_t ppb;		/* the crystal value this cell gives (with a MIB) */
 	bool xtal_ok;		/* precise CRS sync and valid MIB on normal-CP FDD */
 	bool weak;		/* a weak SSS: kept only with a MIB */

@@ -36,8 +36,8 @@ idf.py build flash monitor
 
 **The table:** frequency, band, cell number (PCI), FDD or TDD, width and antenna ports (from the cell's MIB),
 signal (dB, relative to this board's input) and SNR. For normal-CP FDD cells, `details` shows SIB1: its operators (PLMN, MCC/MNC), area code (TAC) and 28-bit cell
-identity. The full-subframe decoder needs PSRAM. On normal-CP TDD cells, the scanner attempts the MIB and shows
-`TDD: no SIB1 decoder` when it recovers the MIB. Extended-CP cells may be missed. Every cell also gets one `JSON` line.
+identity. The full-subframe decoder needs PSRAM. For normal-CP TDD cells, the scanner also attempts SIB1
+in subframe 5 using localized format 1A. TDD reception still needs an on-air check. Extended-CP cells may be missed. Every cell also gets one `JSON` line.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

@@ -32,12 +32,13 @@ enum {
 /* The cell's tables: l20_tables.h's, or lte20_cell_set()'s (any-cell builds). */
 static const uint16_t *pdcch_regs[3] = {l20_pdcch_regs_cfi1, l20_pdcch_regs_cfi2, l20_pdcch_regs_cfi3};
 static const uint16_t *pdcch_nregs = l20_pdcch_nregs, *pcfich_regs = l20_pcfich_regs;
-#define dci_bits lte20_dci_1a_bits((unsigned)L20_NPRB)
+bool l20_tdd;
+#define dci_bits lte20_dci_1a_bits_for_duplex((unsigned)L20_NPRB, l20_tdd)
 #if !CONFIG_LTE_PHY_ANY_CELL
 _Static_assert(15 + 13 == L20_DCI_0_1A_BITS, "DCI 1A size");
 #endif
 
-int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
+static int cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb, bool tdd, int phich_mi)
 {
 #if CONFIG_LTE_PHY_ANY_CELL
 	enum { regs_max = 8 * LTE20_NPRB };
@@ -48,7 +49,8 @@ int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
 
 	if (ret != 0) return ret;
 	if (regs == NULL && (regs = l20_alloc(3 * sizeof(*regs))) == NULL) return -ENOMEM;
-	if (cell_regs_make(pci, phich_res, phich_ext, ports, nprb, regs[0], regs_max, nregs) != 0) return -EINVAL;
+	if (cell_regs_make_with_phich(pci, phich_res, phich_ext, ports, nprb, phich_mi,
+				      regs[0], regs_max, nregs) != 0) return -EINVAL;
 	for (int i = 0; i < 4; i++) pcfich[i] = (uint16_t)((6 * (pci % (2 * nprb)) + 6 * (i * nprb / 2)) % (12 * nprb));
 	l20_nprb = nprb;
 	l20_bins();
@@ -57,12 +59,25 @@ int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
 	pcfich_regs = pcfich;
 	l20_pci = pci;
 	l20_ports = ports;
+	l20_tdd = tdd;
 	return 0;
 #else
 	(void)phich_res;
 	(void)phich_ext;
+	(void)phich_mi;
+	if (tdd) return -ENOTSUP;
 	return pci == LTE20_PCI && ports == 2 && nprb == LTE20_NPRB ? 0 : -ENOTSUP;
 #endif
+}
+
+int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
+{
+	return cell_set(pci, ports, phich_res, phich_ext, nprb, false, 1);
+}
+
+int lte20_cell_set_tdd_sib1(int pci, int ports, int phich_res, bool phich_ext, int nprb, int phich_mi)
+{
+	return cell_set(pci, ports, phich_res, phich_ext, nprb, true, phich_mi);
 }
 
 /* REs of a REG */
@@ -430,7 +445,7 @@ static bool parse_order(const uint8_t *b, struct lte20_control *out)
 	return true;
 }
 
-/* 36.212 5.3.3.1.3 at the cell's width (75 or 100 PRB), FDD. */
+/* 36.212 5.3.3.1.3, localized format 1A. */
 static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct lte20_dl_grant *g)
 {
 	uint32_t start, len;
@@ -448,10 +463,13 @@ static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct
 	g->cce = (uint8_t)cce;
 	g->aggregation = (uint8_t)level;
 	g->mcs = (uint8_t)field(b + 2 + r, 5);
-	g->harq = (uint8_t)field(b + 7 + r, 3);
-	g->ndi = b[10 + r];
-	g->rv = (uint8_t)field(b + 11 + r, 2);
-	g->tpc = (uint8_t)field(b + 13 + r, 2);
+	const int harq_bits = l20_tdd ? 4 : 3;
+	const int ndi = 7 + r + harq_bits;
+
+	g->harq = (uint8_t)field(b + 7 + r, harq_bits);
+	g->ndi = b[ndi];
+	g->rv = (uint8_t)field(b + ndi + 1, 2);
+	g->tpc = (uint8_t)field(b + ndi + 3, 2);
 	if (common_rnti(rnti)) {
 		/* QPSK; TBS column 2 or 3 by the TPC field's last bit; I_TBS is the MCS. */
 		const int tbs = g->mcs <= 26U ? srsran_ra_tbs_from_idx(g->mcs, (g->tpc & 1U) ? 3 : 2) : -1;
@@ -563,6 +581,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	out->phich = -1;
 	cs->valid = false;
 	if (ret != 0 || sf > 9U || req == NULL) return ret != 0 ? ret : -EINVAL;
+	if (l20_tdd && (sf != 5 || req->rnti != 0xffff || req->want != LTE20_WANT_DL)) return -ENOTSUP;
 	cs->shift = l20_shift(span, start);
 	cs->start = start;
 	cs->sf = sf;

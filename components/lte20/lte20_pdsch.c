@@ -19,13 +19,6 @@
 #include "lte20_grid.h"
 #include "lte20_priv.h"
 
-/* PSS/SSS (symbols 5, 6 of subframes 0 and 5) and PBCH (symbols 7..10 of subframe 0) take the
- * centre 6 PRB. */
-static bool centre_reserved(unsigned sf, int l)
-{
-	return (sf == 0U || sf == 5U) && ((l >= 5 && l <= 6) || (sf == 0U && l >= 7 && l <= 10));
-}
-
 /* Rate dematching of the turbo code (one code block, no filler), as dl_rar.c */
 #define NCOLS_RM 32
 static const uint8_t RMPERM[32] = {0, 16, 8,  24, 4, 20, 12, 28, 2, 18, 10, 26, 6, 22, 14, 30,
@@ -404,7 +397,7 @@ int lte20_pdsch(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	int e_bits = 0;
 
 	for (int l = data_start; l < 14; l++) {
-		const bool reserved = centre_reserved(sf, l);
+		const bool reserved = lte20_centre_reserved(sf, l, l20_tdd);
 		const unsigned crs = lte20_pdsch_crs_mask(l, l20_ports, l20_pci);
 
 		for (int p = lo; p < hi; p++) {
@@ -441,7 +434,7 @@ int lte20_pdsch(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 #endif
 
 	for (int l = data_start; l < 14; l++) {
-		const bool reserved = centre_reserved(sf, l);
+		const bool reserved = lte20_centre_reserved(sf, l, l20_tdd);
 		const unsigned crs = lte20_pdsch_crs_mask(l, l20_ports, l20_pci);
 		const cf rot = cexpf(-I * SYMBOL_TURN(l));
 

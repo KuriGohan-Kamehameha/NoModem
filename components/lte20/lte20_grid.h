@@ -15,13 +15,18 @@ static inline int lte20_riv_bits(unsigned nprb)
 	return 32 - __builtin_clz(last);
 }
 
-/* FDD format 1A, without carrier aggregation or a configured SRS request.
- * For the six LTE widths, only 20, 24 and 26 need the ambiguity pad.
+/* Format 1A without carrier aggregation or a configured SRS request.
+ * TDD adds one HARQ process bit and two downlink assignment bits.
  */
+static inline int lte20_dci_1a_bits_for_duplex(unsigned nprb, bool tdd)
+{
+	const int bits = (tdd ? 18 : 15) + lte20_riv_bits(nprb);
+	return bits + (bits == 20 || bits == 24 || bits == 26 || bits == 32);
+}
+
 static inline int lte20_dci_1a_bits(unsigned nprb)
 {
-	const int bits = 15 + lte20_riv_bits(nprb);
-	return bits + (bits == 20 || bits == 24 || bits == 26);
+	return lte20_dci_1a_bits_for_duplex(nprb, false);
 }
 
 static inline int lte20_ctrl_symbols(int nprb, int cfi)
@@ -39,7 +44,18 @@ static inline unsigned lte20_pdsch_crs_mask(int symbol, int ports, int pci)
 	return ports == 4 && (symbol == 1 || symbol == 8) ? 0x249U << (pci % 3) : 0;
 }
 
-/* Data REs in one PRB for the FDD receiver. The central
+/* Normal-CP sync and PBCH reservations, TS 36.211 6.6 and 6.11. */
+static inline bool lte20_centre_reserved(unsigned sf, int symbol, bool tdd)
+{
+	if (sf == 0 && symbol >= 7 && symbol <= 10) return true;
+	if (tdd) {
+		return ((sf == 0 || sf == 5) && symbol == 13) ||
+		       ((sf == 1 || sf == 6) && symbol == 2);
+	}
+	return (sf == 0 || sf == 5) && (symbol == 5 || symbol == 6);
+}
+
+/* Data REs in one PRB. The central
  * 72 subcarriers can occupy half a PRB at either edge on odd bandwidths.
  */
 static inline unsigned lte20_pdsch_re_mask(int nsc, int prb, bool centre, unsigned crs_mask)

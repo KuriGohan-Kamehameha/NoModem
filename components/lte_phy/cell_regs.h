@@ -17,4 +17,7 @@ extern int cell_regs_pci;	/* the PCI the tables are for, -1 before the first bui
  * their counts (whole CCEs) in nout. 0 or -1. */
 int cell_regs_make(int pci, int phich_res, bool phich_ext, int ports, int nprb, uint16_t *out, int max,
 		   uint16_t nout[3]);
+/* Normal CP on a full downlink subframe, with the TDD PHICH multiplicity m_i. */
+int cell_regs_make_with_phich(int pci, int phich_res, bool phich_ext, int ports, int nprb, int phich_mi,
+                             uint16_t *out, int max, uint16_t nout[3]);
 #endif

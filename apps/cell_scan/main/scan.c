@@ -210,6 +210,8 @@ static int read_mib(struct cell *c, uint64_t *frame_start, struct esp_sdr_rx_bur
 		c->nprb = mib.nprb;
 		c->ports = mib.ports;
 		c->sfn = mib.sfn;
+		c->phich_res = mib.phich_res;
+		c->phich_ext = mib.phich_ext;
 		if (c->layout == CS_TDD_NORMAL) return 1;
 		esp_sdr_dl_set_ports(mib.ports);
 		if (mib.nprb == 50 && mib.ports != 1 &&
@@ -265,7 +267,19 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		.ref_cycle = frame_start, .sfn0 = (uint16_t)c->sfn, .cfo_hz = cfo, .synced = true,
 		.rate_q16 = (int32_t)(((int64_t)esp_sdr_get_freq_corr_ppb() * (int64_t)LTE20_SF_CYCLES * 65536) / 1000000000),
 	};
-	for (int attempt = 0; attempt < 8 && !c->sib1; attempt++) {
+	const bool tdd = c->layout == CS_TDD_NORMAL;
+	const int attempts = tdd ? 12 : 8;
+	for (int attempt = 0; attempt < attempts && !c->sib1; attempt++) {
+		if (tdd) {
+			/* SIB1 arrives in subframe 5. The unknown TDD configuration can reserve 0, 1 or 2 PHICH sets. */
+			const int phich_mi = attempt % 3;
+			const int rc = lte20_cell_set_tdd_sib1(c->pci, c->ports, c->phich_res, c->phich_ext,
+							    c->nprb, phich_mi);
+			if (rc != 0) {
+				c->sib1_no_mem = rc == -ENOMEM;
+				return;
+			}
+		}
 		const uint32_t sf = lte20_rx_next(&cell, 20, (unsigned)(c->sfn % 2) * 10U + 5U, 2000);
 		struct lte20_control control = {0};
 		uint8_t payload[256];
@@ -273,7 +287,7 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		if (scan_diag)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
-		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si) == 0;
+		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si) == 0 && c->si.tdd == tdd;
 		if (len == -ENOMEM) {
 			c->sib1_no_mem = true;
 			break;
@@ -319,9 +333,8 @@ static void details(struct cell *c)
 	if (read_mib(c, &frame_start, &b, &cfo, &c->xtal_ok) == 1) {
 		c->ppb = ppb_for(ppb, cfo, c->khz);
 		c->cfo_hz = (float)(ppb_was - c->ppb) * hz_of(c->khz) * 1e-9f;
-		if (c->layout == CS_TDD_NORMAL) goto out;
 		if (c->xtal_ok && esp_sdr_set_freq_corr_ppb(c->ppb) == 0) sdr_sleep_ms(2);
-		if (c->nprb == 50 && c->ports != 1) {
+		if (c->layout == CS_FDD_NORMAL && c->nprb == 50 && c->ports != 1) {
 			esp_sdr_dl_set_cfo(c->xtal_ok ? 0.0f : cfo);
 			read_sib1(c, frame_start, &b);
 		} else if (!c->sib1_no_mem)
@@ -469,7 +482,6 @@ void scan_print(const struct cell *c, int n)
 		char details[96] = "";
 		if (c->layout == CS_FDD_EXT || c->layout == CS_TDD_EXT) snprintf(details, sizeof(details), "extended CP: not supported");
 		else if (!c->nprb) snprintf(details, sizeof(details), "no MIB (weak?)");
-		else if (c->layout == CS_TDD_NORMAL) snprintf(details, sizeof(details), "TDD: no SIB1 decoder");
 		else if (c->sib1) {
 			char p[64];
 			plmns(c, p, sizeof(p));
