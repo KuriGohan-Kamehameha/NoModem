@@ -27,7 +27,7 @@ idf.py build flash monitor
 
 | Command | What |
 |---|---|
-| `scan` | Every 100 kHz of the FDD downlink bands the radio reaches (1840-1880, 1930-2020, 2110-2200, 2350-2360, 2620-2690 MHz) |
+| `scan` | Every 100 kHz of the FDD and TDD downlink bands the radio reaches (1840–2025, 2110–2200, 2300–2400, 2483.5–2495, 2496–2690 MHz) |
 | `scan <band>` | One band, e.g. `scan 1` |
 | `scan <from> <to>` | A range in MHz, e.g. `scan 2110 2170` |
 | `lock <MHz> [PCI]` | Signal meter for the strongest cell there (or that PCI), a line about every second; any key stops |
@@ -35,11 +35,9 @@ idf.py build flash monitor
 | `selftest` | Made-up cells through the detector: should end with `0 wrong` and `0 phantoms` |
 
 **The table:** frequency, band, cell number (PCI), FDD or TDD, width and antenna ports (from the cell's MIB),
-signal (dB, relative to this board's input) and SNR. For 10, 15 and 20 MHz FDD cells with 2 or 4 ports, `details`
-shows the cell's SIB1: its operators (PLMN, MCC/MNC), area code (TAC) and 28-bit cell identity. 15 and 20 MHz need
-a board with PSRAM (`details: 15/20 MHz cells need a board with PSRAM`). Other widths say `details: 10, 15 and 20
-MHz cells only for now`; 1-port cells say `details: 2- and 4-port cells only for now`. TDD cells are listed as not
-supported; extended-CP cells (rare) may be missed. Every cell also gets one `JSON` line.
+signal (dB, relative to this board's input) and SNR. For normal-CP FDD cells, `details` shows SIB1: its operators (PLMN, MCC/MNC), area code (TAC) and 28-bit cell
+identity. The full-subframe decoder needs PSRAM. On normal-CP TDD cells, the scanner attempts the MIB and shows
+`TDD: no SIB1 decoder` when it recovers the MIB. Extended-CP cells may be missed. Every cell also gets one `JSON` line.
 A very strong cell (for example one cabled to the board) also reaches the radio 16, 32 or 48 MHz away from its
 frequency, because the 16 MS/s capture folds them onto each other. The scanner re-checks every cell it finds with a
 40 MS/s capture, where such copies land elsewhere, and lists only the real one.

@@ -11,7 +11,7 @@ antenna and a PC are enough.
 | SIB1 details for 5, 3 and 1.4 MHz cells | The full-subframe receive path supports their control and data grids. Host reference and firmware build checks pass. Over-the-air verification remains open. | good first issue |
 | SIB1 for 1-port cells | The full-subframe path uses a single channel estimate and the one-port CRS pattern. Host reference and firmware build checks pass. Over-the-air verification remains open. | good first issue |
 | Weak cells: MIB over several frames | One frame today: cells below about -4 dB SNR show `no MIB (weak?)` | |
-| TDD cells | Found and named today (`TDD: not supported`); MIB/SIB1 need the TDD subframe layout | |
+| TDD cells | Normal-CP MIB acquisition uses TDD frame timing. Over-the-air verification and TDD SIB1 remain open. | |
 | Extended cyclic prefix | Rare; detection is weak today and there are no details | |
 | More bands | Only what the S3 radio tunes to (1840-2690 MHz in parts); a board that reaches more, or a report of what yours reaches | good first issue (board report) |
 | Faster full scan | About 3000 points; the search per point could skip quiet points earlier | |

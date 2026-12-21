@@ -25,9 +25,9 @@ static struct cell g_cells[SCAN_CELLS_MAX];
 static int g_n = -1;		/* cells of the last scan, -1: none yet */
 static bool g_stored;		/* the crystal value came from NVS */
 
-/* Every FDD band the radio reaches (1840-2780 MHz), as kHz ranges. */
+/* FDD and TDD bands the radio reaches (1840-2780 MHz), as kHz ranges. */
 static const int32_t all_ranges[][2] = {
-	{1840000, 1880000}, {1930000, 2020000}, {2110000, 2200000}, {2350000, 2360000}, {2620000, 2690000},
+	{1840000, 2025000}, {2110000, 2200000}, {2300000, 2400000}, {2483500, 2495000}, {2496000, 2690000},
 };
 
 static int32_t mhz_to_khz(const char *s) { return (int32_t)lroundf(strtof(s, NULL) * 10.0f) * 100; }
@@ -71,14 +71,8 @@ static void cmd_scan(char **w, int n)
 		ranges = (const int32_t (*)[2])r, count = 1;
 	} else if (n == 2) {
 		const int band = atoi(w[1]);
-		r[0][0] = r[0][1] = 0;
-		for (int32_t k = 1840000; k <= 2780000; k += 100)
-			if (scan_band(k) == band) {
-				if (!r[0][0]) r[0][0] = k;
-				r[0][1] = k;
-			}
-		if (!r[0][0]) {
-			P("scan: band %d is not an FDD band this radio reaches\n", band);
+		if (!scan_band_range(band, r[0])) {
+			P("scan: band %d is outside the supported downlink ranges\n", band);
 			return;
 		}
 		ranges = (const int32_t (*)[2])r, count = 1;
