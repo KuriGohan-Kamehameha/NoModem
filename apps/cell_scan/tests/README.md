@@ -9,6 +9,8 @@ cc -std=c11 -Iapps/cell_scan/main apps/cell_scan/main/bands.c \
     apps/cell_scan/tests/bands_test.c -o "$out/bands"
 "$out/timing"
 "$out/bands"
+cc -std=c11 -Icomponents/lte20 apps/cell_scan/tests/distributed_grid_test.c -o "$out/distributed"
+"$out/distributed"
 ```
 
 Use a [srsRAN 4G checkout](https://github.com/srsran/srsRAN_4G/tree/9d2aac7dcbc65f3bce8b9f1dd77a6fe631fd477a)
@@ -39,6 +41,6 @@ clang "${flags[@]}" "${includes[@]}" "$tests/tdd_control_test.c" \
 "$out/control"
 ```
 
-These check DCI 1A sizes, normal-CP PDSCH resource-element order, and control
+These check DCI 1A and 1C sizes, normal-CP PDSCH resource-element order, and control
 maps for all three PHICH multiplicities. They do not exercise the RF path,
 the subframe 5 capture, or the decoded SIB1 payload.

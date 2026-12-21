@@ -283,7 +283,7 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		const uint32_t sf = lte20_rx_next(&cell, 20, (unsigned)(c->sfn % 2) * 10U + 5U, 2000);
 		struct lte20_control control = {0};
 		uint8_t payload[256];
-		const int len = lte20_rx_block(&cell, sf, 0xffff, payload, sizeof(payload), &control);
+		const int len = lte20_rx_si_block(&cell, sf, -1, payload, sizeof(payload), &control);
 		if (scan_diag)
 			P("diag   SIB1 20 MHz try %d: %d (CFI %d, PCFICH %.2f, SNR %.1f dB)\n", attempt, len, control.cfi,
 			  control.pcfich_quality, control.snr_db);
@@ -337,6 +337,8 @@ static void details(struct cell *c)
 		if (c->layout == CS_FDD_NORMAL && c->nprb == 50 && c->ports != 1) {
 			esp_sdr_dl_set_cfo(c->xtal_ok ? 0.0f : cfo);
 			read_sib1(c, frame_start, &b);
+			if (!c->sib1 && lte20_cell_set(c->pci, c->ports, c->phich_res, c->phich_ext, c->nprb) == 0)
+				read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 		} else if (!c->sib1_no_mem)
 			read_sib1_20(c, frame_start, c->xtal_ok ? 0.0f : cfo);
 	}

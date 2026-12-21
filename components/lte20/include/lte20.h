@@ -74,11 +74,13 @@ struct lte20_dl_grant {
 	uint8_t mcs, rv, ndi, harq, tpc;
 	uint8_t modulation;       /* bits per symbol: 2, 4, 6 */
 	uint16_t tbs;             /* transport block bits, without the CRC; 0: MCS 29..31, the block's first DCI tells */
-	uint8_t format;           /* 1: DCI 1A; 2: DCI 2 with one transport block */
+	uint8_t format;           /* 1: DCI 1A; 2: DCI 2 with one transport block; 3: DCI 1C */
 	uint8_t precoding;        /* DCI 2 precoding information: 0 transmit diversity, 1..4 one layer (1, 1), (1, -1),
 				   * (1, j), (1, -j); DCI 1A: 0 */
 	bool unsupported;         /* DCI 2 with two transport blocks or a precoding from the UE's report */
-	uint32_t prb[4];          /* the allocation: bit (p % 32) of prb[p / 32] */
+	uint32_t prb[4];          /* allocation in slot 0: bit (p % 32) of prb[p / 32] */
+	uint32_t prb_odd[4];      /* slot 1 when distributed is set */
+	bool distributed;
 };
 
 struct lte20_ul_grant {
@@ -107,6 +109,8 @@ struct lte20_request {
 	uint8_t want;         /* LTE20_WANT_* */
 	uint8_t phich_prb;    /* lowest PRB of the PUSCH the PHICH answers */
 	uint8_t phich_dmrs;   /* its DMRS cyclic shift field */
+	bool search_si_1c;
+	uint8_t si_rv;       /* implicit redundancy version when search_si_1c is set */
 };
 
 /* PCFICH, then PHICH and the PDCCH search of req (sf 0..9); CFI 3 in a two-symbol capture reads symbol 2 as
@@ -159,6 +163,13 @@ void lte20_rx_track(struct lte20_cell *cell, uint32_t sf_abs, const struct esp_s
  * filled, -ENOMSG (no DCI 1A), -EBADMSG (CRC), or the errors above. A RAR is known ~12 ms after its subframe. */
 int lte20_rx_block(struct lte20_cell *cell, uint32_t sf_abs, uint16_t rnti, uint8_t *out, size_t cap,
 		   struct lte20_control *control);
+
+/* Read an SI-RNTI block with format 1A or 1C. For SIB1 pass -1 for the
+ * SI-window offset. For scheduled SI, pass the subframe index in its window.
+ */
+int lte20_rx_si_block(struct lte20_cell *cell, uint32_t sf_abs, int window_offset, uint8_t *out, size_t cap,
+		     struct lte20_control *control);
+
 
 /* ==== The send side (lte20_ul.c): the 100 PRB uplink on the 10 MHz renderer. ==== */
 

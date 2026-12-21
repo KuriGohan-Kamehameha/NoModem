@@ -41,6 +41,12 @@ extern bool l20_tdd;
 #define L20_BUFS 3
 #endif
 
+static inline bool l20_grant_has_prb(const struct lte20_dl_grant *grant, unsigned slot, unsigned prb)
+{
+	const uint32_t *mask = slot && grant->distributed ? grant->prb_odd : grant->prb;
+	return (mask[prb / 32] & (1U << (prb % 32))) != 0;
+}
+
 /* The subframe start nearest to nominal within +-radius, by the CPs of the first two symbols; *cfo_hz (may be
  * NULL): their fractional CFO. Returns nominal when no CP peak was found (*locked false). */
 int lte20_refine(const struct esp_sdr_rx_span *span, int nominal, int radius, bool *locked,

@@ -13,6 +13,7 @@
 #include "esp_sdr/dl_decode.h"
 #include "lte_phy_internal.h"
 #include "lte20_priv.h"
+#include "lte20_dist.h"
 #include <l20_tables.h> /* the cell's tables: here, or CONFIG_LTE_CELL_DIR's */
 
 #if !CONFIG_LTE_PHY_ANY_CELL
@@ -327,7 +328,7 @@ struct search {
 	int8_t (*soft)[cce_bits];        /* per CCE, descrambled; a full-power bit is about 24 */
 	const uint8_t *scramble;         /* the PDCCH scrambling sequence, packed, first bit = MSB */
 	float scale, floor;
-	uint8_t order[2][coded_max];     /* formats 0/1A, format 2 */
+	uint8_t order[3][coded_max];     /* formats 0/1A, format 2, format 1C */
 };
 
 static void cce_gather(struct search *s, int cce)
@@ -372,7 +373,7 @@ static bool decode(const struct search *s, int cce, int level, int nbits, uint8_
 {
 	int16_t acc[coded_max] = {0};
 	uint8_t coded[coded_max];
-	const uint8_t *order = s->order[nbits != dci_bits];
+	const uint8_t *order = s->order[nbits == dci_bits ? 0 : (nbits == dci2_bits ? 1 : 2)];
 	const int d = nbits + 16, e = level * cce_bits, coded_bits = 3 * d;
 	int32_t agree = 0, total = 0;
 
@@ -445,27 +446,48 @@ static bool parse_order(const uint8_t *b, struct lte20_control *out)
 	return true;
 }
 
-/* 36.212 5.3.3.1.3, localized format 1A. */
+static void set_distributed_prbs(struct lte20_dl_grant *g, const struct lte20_vrb_layout *layout,
+				 unsigned start, unsigned count)
+{
+	g->distributed = true;
+	g->rb_start = (uint8_t)L20_NPRB;
+	g->nprb = (uint8_t)count;
+	for (unsigned i = 0; i < count; ++i) {
+		const int even = lte20_vrb_prb(layout, (int)(start + i), false);
+		const int odd = lte20_vrb_prb(layout, (int)(start + i), true);
+
+		prb_set(g, (unsigned)even);
+		g->prb_odd[odd / 32] |= 1U << (odd % 32);
+		g->rb_start = (uint8_t)MIN(g->rb_start, MIN(even, odd));
+	}
+}
+
+/* 36.212 5.3.3.1.3, format 1A. Distributed allocation is supported for SI-RNTI. */
 static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct lte20_dl_grant *g)
 {
 	uint32_t start, len;
-	const int r = L20_RIV_BITS;
+	const int r = L20_RIV_BITS, harq_bits = l20_tdd ? 4 : 3;
+	const int ndi = 7 + r + harq_bits;
 
-	if (b[0] != 1U || b[1] != 0U) {
-		return false; /* format 0, or distributed */
-	}
-	memset(g, 0, sizeof(*g));
+	if (b[0] != 1U || (b[1] != 0U && rnti != 0xffffU)) return false;
 	if (riv_to_rb(field(b + 2, r), (uint32_t)L20_NPRB, &start, &len)) return false;
-	for (unsigned p = start; p < start + len; p++) prb_set(g, p);
-	(void)prb_done(g);
+	memset(g, 0, sizeof(*g));
+	if (b[1] != 0U) {
+		struct lte20_vrb_layout layout;
+		const bool second_gap = L20_NPRB >= 50 && b[ndi] != 0U;
+
+		if (!lte20_vrb_layout(L20_NPRB, second_gap, &layout) || start + len > (unsigned)layout.count)
+			return false;
+		set_distributed_prbs(g, &layout, start, len);
+	} else {
+		for (unsigned p = start; p < start + len; p++) prb_set(g, p);
+		(void)prb_done(g);
+	}
 	g->format = 1;
 	g->rnti = rnti;
 	g->cce = (uint8_t)cce;
 	g->aggregation = (uint8_t)level;
 	g->mcs = (uint8_t)field(b + 2 + r, 5);
-	const int harq_bits = l20_tdd ? 4 : 3;
-	const int ndi = 7 + r + harq_bits;
-
 	g->harq = (uint8_t)field(b + 7 + r, harq_bits);
 	g->ndi = b[ndi];
 	g->rv = (uint8_t)field(b + ndi + 1, 2);
@@ -480,6 +502,34 @@ static bool parse_1a(const uint8_t *b, uint16_t rnti, int cce, int level, struct
 		return true;
 	}
 	return mcs_tbs(g);
+}
+
+/* TS 36.212 5.3.3.1.4 and TS 36.213 7.1.7.2.3. */
+static bool parse_1c(const uint8_t *b, unsigned rv, int cce, int level, struct lte20_dl_grant *g)
+{
+	static const uint16_t tbs_bits[32] = {
+		40, 56, 72, 120, 136, 144, 176, 208, 224, 256, 280, 296, 328, 336, 392, 488,
+		552, 600, 632, 696, 776, 840, 904, 1000, 1064, 1128, 1224, 1288, 1384, 1480, 1608, 1736,
+	};
+	const int gap_bits = L20_NPRB >= 50, step = gap_bits ? 4 : 2;
+	const int riv_bits = lte20_dci_1c_riv_bits(L20_NPRB);
+	struct lte20_vrb_layout layout;
+	uint32_t start, count;
+
+	if (!lte20_vrb_layout(L20_NPRB, gap_bits && b[0], &layout)) return false;
+	if (riv_to_rb(field(b + gap_bits, riv_bits), (uint32_t)(layout.count / step), &start, &count)) return false;
+
+	memset(g, 0, sizeof(*g));
+	g->format = 3;
+	g->rnti = 0xffff;
+	g->cce = (uint8_t)cce;
+	g->aggregation = (uint8_t)level;
+	g->modulation = 2;
+	g->rv = (uint8_t)rv;
+	g->mcs = (uint8_t)field(b + gap_bits + riv_bits, 5);
+	g->tbs = tbs_bits[g->mcs];
+	set_distributed_prbs(g, &layout, start * (unsigned)step, count * (unsigned)step);
+	return true;
 }
 
 /* 36.212 5.3.3.1.5 at 100 PRB, FDD, two ports: header, 25 allocation bits, TPC 2, HARQ 3, swap, 2 x (MCS 5, NDI,
@@ -676,6 +726,9 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	}
 	rate_order(dci_bits + 16, s->order[0]);
 	rate_order(dci2_bits + 16, s->order[1]);
+	const bool search_si_1c = req->search_si_1c && req->rnti == 0xffffU && req->si_rv < 4;
+	const int dci1c_bits = lte20_dci_1c_riv_bits(L20_NPRB) + 5 + (L20_NPRB >= 50);
+	if (search_si_1c) rate_order(dci1c_bits + 16, s->order[2]);
 	if (have2) l20_fft_wait();
 #if CONFIG_LTE_PHY_ANY_CELL
 	/* 1.4 MHz may use a fourth control symbol. This path needs a full subframe capture. */
@@ -752,6 +805,9 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 				out->ul_found = true;
 			}
 		}
+		if (search_si_1c && want_dl && !out->dl_found &&
+		    decode(s, list[i].cce, list[i].level, dci1c_bits, bits, &rnti, l20.trace) && rnti == req->rnti)
+			out->dl_found = parse_1c(bits, req->si_rv, list[i].cce, list[i].level, &out->dl);
 		if (two && job.trace == NULL && !out->dl_found &&
 		    decode(s, list[i].cce, list[i].level, dci2_bits, bits, &rnti, l20.trace)) {
 			if (rnti == req->rnti && parse_2(bits, rnti, list[i].cce, list[i].level, &out->dl)) {
