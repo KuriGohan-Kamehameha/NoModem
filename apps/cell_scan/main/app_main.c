@@ -159,6 +159,57 @@ static void cmd_siscan(char **w, int n)
 	}
 }
 
+static void cmd_pos(char **w, int n)
+{
+	unsigned long value[7];
+	bool valid = n == 8;
+	for (int i = 1; valid && i < n; ++i) {
+		char *end;
+		value[i - 1] = strtoul(w[i], &end, 10);
+		valid = w[i][0] >= '0' && w[i][0] <= '9' && *end == '\0';
+	}
+	if (!valid || value[0] < 1840000 || value[0] > 2780000 || value[0] % 100 ||
+	    value[1] > 503 || value[2] >= (1UL << 28) || value[3] > 5120 ||
+	    value[4] >= value[3] || value[5] == 0 || value[5] > 40 ||
+	    value[5] > value[3] - value[4] || value[6] == 0 || value[6] > 120000) {
+		P("usage: pos KHZ PCI ECI PERIOD_MS START_MS WINDOW_MS TIMEOUT_MS\n");
+		return;
+	}
+	const unsigned period = (unsigned)value[3] / 80;
+	if (period == 0 || (period & (period - 1)) || value[3] % 80) {
+		P("pos: invalid SI period\n");
+		return;
+	}
+	const struct scan_pos_window window = {
+		.period_ms = (unsigned)value[3], .start_ms = (unsigned)value[4], .window_ms = (unsigned)value[5],
+		.cell_id = (uint32_t)value[2], .physical_cell_id = (uint16_t)value[1],
+	};
+	int32_t khz = (int32_t)value[0];
+	const int32_t range[1][2] = {{khz, khz}};
+	uint16_t pci;
+	uint8_t payload[SCAN_SI_MAX_BYTES];
+	scan_pos_si_begin(esp_timer_get_time() + (int64_t)value[6] * 1000, &window, payload, sizeof(payload));
+	g_n = scan_run(range, 1, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
+	const int size = scan_si_finish(&khz, &pci);
+	if (size <= 0) {
+		P("pos: %s\n", size == -ENOSPC ? "decoded payload exceeds the buffer" : "no positioning SI payload decoded");
+		return;
+	}
+	P("pos: khz=%ld pci=%u bytes=%d hex=", (long)khz, (unsigned)pci, size);
+	for (int i = 0; i < size; i += 32) {
+		static const char digits[] = "0123456789abcdef";
+		char hex[65];
+		int nibbles = 0;
+		for (int j = i; j < size && j < i + 32; ++j) {
+			hex[nibbles++] = digits[payload[j] >> 4];
+			hex[nibbles++] = digits[payload[j] & 15U];
+		}
+		hex[nibbles] = '\0';
+		P("%s", hex);
+	}
+	P("\n");
+}
+
 static void cmd_time(void)
 {
 	if (!g_time_valid) {
@@ -187,7 +238,7 @@ static void cmd_xtal(char **w, int n)
 /* The commands that need the radio or the scan buffers (scan_init). */
 static bool needs_radio(const char *c)
 {
-	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "siscan") || !strcmp(c, "lock") ||
+	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "siscan") || !strcmp(c, "pos") || !strcmp(c, "lock") ||
 	       !strcmp(c, "selftest") || !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
@@ -200,6 +251,7 @@ static bool run(char **w, int n)
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "timescan")) cmd_timescan(w, n);
 	else if (!strcmp(w[0], "siscan")) cmd_siscan(w, n);
+	else if (!strcmp(w[0], "pos")) cmd_pos(w, n);
 	else if (!strcmp(w[0], "time") && n == 1) cmd_time();
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);

@@ -59,6 +59,13 @@ bool scan_time_finish(struct scan_time_reading *reading);
 #define SCAN_SI_SIB1 32
 void scan_si_begin(int64_t deadline_us, unsigned entry, uint8_t *buffer, size_t capacity);
 int scan_si_finish(int32_t *frequency_khz, uint16_t *pci);
+struct scan_pos_window {
+	unsigned period_ms, start_ms, window_ms;
+	uint32_t cell_id;
+	uint16_t physical_cell_id;
+};
+void scan_pos_si_begin(int64_t deadline_us, const struct scan_pos_window *request,
+		       uint8_t *buffer, size_t capacity);
 int scan_init(void);
 /* The band of a downlink frequency (the common one when bands overlap), 0 if none. */
 int scan_band(int32_t khz);

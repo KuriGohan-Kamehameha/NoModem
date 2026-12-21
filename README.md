@@ -108,6 +108,15 @@ here. Any key stops a scan early, with the cells found so far. Then try `lock 21
   schedules. Hex is printed in chunks and can be concatenated for a UPER RRC
   decoder.
 
+- **Positioning broadcasts.** Save the output of `siscan <MHz> 32` to a log
+  and run `python3 apps/cell_scan/tools/possi.py plan <log>` with Pycrate 0.8.1.
+  The planner reads the positioning scheduling list and prints commands for
+  clear reference-time, UTC-model, location, and OTDOA assistance windows.
+  Run each resulting `pos` command on the scanner. Use
+  `python3 apps/cell_scan/tools/possi.py decode <log>` on the positioning
+  capture. GNSS reference time is an observation. Clock synchronization
+  requires a fresh reference and the relationship to the received frame.
+
 <details>
 <summary><b>Full scan example, JSON lines, signal meter</b></summary>
 

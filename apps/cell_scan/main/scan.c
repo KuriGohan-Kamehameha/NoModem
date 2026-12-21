@@ -220,8 +220,9 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
  * so later subframes of a window can be retried on subsequent periods. */
 static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
 {
-	const struct sib16_schedule *si = &c->si.si_schedule;
-	if (c->si.si_schedule_result != SIB16_FOUND) {
+	struct sib16_schedule positioning;
+	const struct sib16_schedule *si = scan_si_window(c, &positioning);
+	if (!si) {
 		if (selected_si >= 0) return;
 		P("SIB16 %ld kHz PCI %d: %s\n", (long)c->khz, c->pci,
 		  c->si.si_schedule_result == SIB16_ABSENT ? "not scheduled" : "could not decode SI schedule");
