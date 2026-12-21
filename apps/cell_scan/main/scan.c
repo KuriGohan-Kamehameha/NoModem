@@ -273,7 +273,7 @@ static void read_sib1_20(struct cell *c, uint64_t frame_start, float cfo)
 		if (tdd) {
 			/* SIB1 arrives in subframe 5. The unknown TDD configuration can reserve 0, 1 or 2 PHICH sets. */
 			const int phich_mi = attempt % 3;
-			const int rc = lte20_cell_set_tdd_sib1(c->pci, c->ports, c->phich_res, c->phich_ext,
+			const int rc = lte20_cell_set_tdd_si(c->pci, c->ports, c->phich_res, c->phich_ext,
 							    c->nprb, phich_mi);
 			if (rc != 0) {
 				c->sib1_no_mem = rc == -ENOMEM;

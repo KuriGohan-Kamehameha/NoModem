@@ -53,8 +53,10 @@ enum {
  * builds take only LTE20_PCI, 2 ports, 100 PRB. 0, -EINVAL, -ENOTSUP, -ENOMEM. */
 int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb);
 
-/* Choose a TDD SIB1 receive hypothesis for full downlink subframe 5. */
-int lte20_cell_set_tdd_sib1(int pci, int ports, int phich_res, bool phich_ext, int nprb, int phich_mi);
+/* Select a PHICH map for localized SI-RNTI DCI 1A in a normal-CP, full
+ * downlink TDD subframe. The caller supplies m_i for the chosen subframe. */
+#define LTE20_TDD_BROADCAST_SI 1
+int lte20_cell_set_tdd_si(int pci, int ports, int phich_res, bool phich_ext, int nprb, int phich_mi);
 
 /* One-time tables (FFT twiddles, bin map) and the work buffers: about 31 KB of heap. 0 or -ENOMEM. */
 int lte20_init(void);

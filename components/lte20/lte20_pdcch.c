@@ -75,7 +75,7 @@ int lte20_cell_set(int pci, int ports, int phich_res, bool phich_ext, int nprb)
 	return cell_set(pci, ports, phich_res, phich_ext, nprb, false, 1);
 }
 
-int lte20_cell_set_tdd_sib1(int pci, int ports, int phich_res, bool phich_ext, int nprb, int phich_mi)
+int lte20_cell_set_tdd_si(int pci, int ports, int phich_res, bool phich_ext, int nprb, int phich_mi)
 {
 	return cell_set(pci, ports, phich_res, phich_ext, nprb, true, phich_mi);
 }
@@ -581,7 +581,7 @@ int lte20_control(const struct esp_sdr_rx_span *span, int start, unsigned sf,
 	out->phich = -1;
 	cs->valid = false;
 	if (ret != 0 || sf > 9U || req == NULL) return ret != 0 ? ret : -EINVAL;
-	if (l20_tdd && (sf != 5 || req->rnti != 0xffff || req->want != LTE20_WANT_DL)) return -ENOTSUP;
+	if (l20_tdd && (req->rnti != 0xffff || req->want != LTE20_WANT_DL)) return -ENOTSUP;
 	cs->shift = l20_shift(span, start);
 	cs->start = start;
 	cs->sf = sf;
