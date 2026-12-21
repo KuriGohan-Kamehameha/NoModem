@@ -176,40 +176,77 @@ static bool skip_rrc_rule(struct per_reader *reader, unsigned rule_id, unsigned 
     return false;
 }
 
-int sib16_schedule_read(const uint8_t *data, size_t size, unsigned bit_offset,
-                        bool tdd, struct sib16_schedule *out)
+int sib_schedule_read(const uint8_t *data, size_t size, unsigned bit_offset,
+                      bool tdd, int window, struct sib16_schedule *out)
 {
     static const unsigned windows_ms[] = {1, 2, 5, 10, 15, 20, 40};
     if (!data || !out || size > SIZE_MAX / 8) return SIB16_INVALID;
     *out = (struct sib16_schedule){0};
     struct per_reader reader = {data, size * 8, bit_offset, false};
+    if (window < -1 || window > 31) return SIB16_INVALID;
     unsigned items = (unsigned)read_bits(&reader, 5) + 1;
     unsigned index = 0;
     unsigned period_ms = 0;
     for (unsigned i = 0; i < items && !reader.invalid; ++i) {
         unsigned period = (unsigned)read_bits(&reader, 3);
         if (period == 7) return SIB16_INVALID;
+        if ((int)i == window) {
+            index = i;
+            period_ms = 80U << period;
+        }
         unsigned mapped = (unsigned)read_bits(&reader, 5);
         for (unsigned j = 0; j < mapped && !reader.invalid; ++j) {
             if (read_bits(&reader, 1)) {
                 (void)read_extension_index(&reader);
-            } else if (read_bits(&reader, 4) == 13) { /* SIB-Type: sibType16-v1130 */
+            } else if (read_bits(&reader, 4) == 13 && window == -1) { /* sibType16-v1130 */
                 if (period_ms) return SIB16_INVALID;
                 index = i;
                 period_ms = 80U << period;
             }
         }
     }
-    if (tdd) (void)read_bits(&reader, 7); /* TDD-Config root fields */
-    unsigned window = (unsigned)read_bits(&reader, 3);
+    int tdd_config = -1;
+    if (tdd) {
+        tdd_config = (int)read_bits(&reader, 3); /* subframeAssignment */
+        (void)read_bits(&reader, 4); /* specialSubframePatterns */
+        if (tdd_config > 6) return SIB16_INVALID;
+    }
+    unsigned window_code = (unsigned)read_bits(&reader, 3);
     (void)read_bits(&reader, 5); /* systemInfoValueTag */
-    if (reader.invalid || window >= sizeof(windows_ms) / sizeof(windows_ms[0])) return SIB16_INVALID;
+    if (reader.invalid || window_code >= sizeof(windows_ms) / sizeof(windows_ms[0])) return SIB16_INVALID;
     if (!period_ms) return SIB16_ABSENT;
-    unsigned width = windows_ms[window];
+    unsigned width = windows_ms[window_code];
     unsigned start = index * width;
     if (start + width > period_ms) return SIB16_INVALID;
-    *out = (struct sib16_schedule){period_ms, start, width};
+    *out = (struct sib16_schedule){
+        .period_ms = period_ms,
+        .start_ms = start,
+        .window_ms = width,
+        .tdd_config = tdd_config,
+    };
     return SIB16_FOUND;
+}
+
+int sib16_schedule_read(const uint8_t *data, size_t size, unsigned bit_offset,
+                        bool tdd, struct sib16_schedule *out)
+{
+    return sib_schedule_read(data, size, bit_offset, tdd, -1, out);
+}
+
+int sib16_tdd_phich_mi(int config, unsigned subframe)
+{
+    /* 36.211 Tables 4.2-2 and 6.9-1. -1 excludes uplink and special subframes. */
+    static const int8_t mi[7][10] = {
+        {2, -1, -1, -1, -1, 2, -1, -1, -1, -1},
+        {0, -1, -1, -1,  1, 0, -1, -1, -1,  1},
+        {0, -1, -1,  1,  0, 0, -1, -1,  1,  0},
+        {1, -1, -1, -1, -1, 0,  0,  0,  1,  1},
+        {0, -1, -1, -1,  0, 0,  0,  0,  1,  1},
+        {0, -1, -1,  0,  0, 0,  0,  0,  1,  0},
+        {1, -1, -1, -1, -1, 1, -1, -1, -1,  1},
+    };
+    if (config < 0 || config > 6 || subframe > 9) return -1;
+    return mi[config][subframe];
 }
 
 static int read_time_info(struct per_reader *reader, struct sib16_time *out)

@@ -49,16 +49,39 @@ int main(void)
     struct sib1_info cell;
     size_t len = unhex("404c0ae410078000303982830808085b46", bytes);
     assert(sib1_cell(bytes, (int)len, &cell) == 0);
-    assert(cell.utc_schedule_result == SIB16_FOUND);
-    assert(cell.utc_schedule.period_ms == 160);
-    assert(cell.utc_schedule.start_ms == 20);
-    assert(cell.utc_schedule.window_ms == 20);
+    assert(cell.si_schedule_result == SIB16_FOUND);
+    assert(cell.si_schedule.period_ms == 160);
+    assert(cell.si_schedule.start_ms == 20);
+    assert(cell.si_schedule.window_ms == 20);
+    assert(cell.si_schedule.tdd_config == -1);
+    assert(sib1_cell_for_window(bytes, (int)len, &cell, 0) == 0);
+    assert(cell.si_schedule_result == SIB16_FOUND && cell.si_schedule.period_ms == 80);
+    assert(cell.si_schedule.start_ms == 0 && cell.si_schedule.window_ms == 20);
+    assert(sib1_cell_for_window(bytes, (int)len, &cell, 1) == 0);
+    assert(cell.si_schedule_result == SIB16_FOUND && cell.si_schedule.period_ms == 160);
+    assert(cell.si_schedule.start_ms == 20 && cell.si_schedule.window_ms == 20);
+    assert(sib1_cell_for_window(bytes, (int)len, &cell, 2) == 0);
+    assert(cell.si_schedule_result == SIB16_ABSENT);
+
+    len = unhex("504c0ae410078000303982830808085b0a8c", bytes);
+    assert(sib1_cell(bytes, (int)len, &cell) == 0 && cell.tdd);
+    assert(cell.si_schedule_result == SIB16_FOUND);
+    assert(cell.si_schedule.period_ms == 160 && cell.si_schedule.start_ms == 20);
+    assert(cell.si_schedule.window_ms == 20 && cell.si_schedule.tdd_config == 4);
+    assert(sib16_tdd_phich_mi(4, 0) == 0);
+    assert(sib16_tdd_phich_mi(4, 2) == -1);
+    assert(sib16_tdd_phich_mi(4, 8) == 1);
+    assert(sib16_tdd_phich_mi(0, 5) == 2);
+    assert(sib16_tdd_phich_mi(0, 6) == -1);
+    assert(sib16_tdd_phich_mi(6, 9) == 1);
+    assert(sib16_tdd_phich_mi(7, 0) == -1);
+    assert(sib16_tdd_phich_mi(1, 10) == -1);
     assert(sib1_cell(bytes, (int)len - 1, &cell) == 0);
-    assert(cell.utc_schedule_result == SIB16_INVALID);
+    assert(cell.si_schedule_result == SIB16_INVALID);
 
     len = unhex("404c0ae410078000303982830808086028c0", bytes);
     assert(sib1_cell(bytes, (int)len, &cell) == 0);
-    assert(cell.utc_schedule_result == SIB16_ABSENT);
+    assert(cell.si_schedule_result == SIB16_ABSENT);
 
     struct sib16_time sample;
     int64_t unix_ms;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* cell_scan: receive only. Lists the LTE cells the board hears (scan.c) and measures the board's crystal against
  * them; console commands on the "scan" task (core 1). */
+#include <errno.h>
 #include <inttypes.h>
 #include <math.h>
 #include <stdlib.h>
@@ -123,6 +124,41 @@ static void cmd_timescan(char **w, int n)
 	}
 }
 
+static void cmd_siscan(char **w, int n)
+{
+	char *mhz_end, *entry_end;
+	float mhz = n == 3 ? strtof(w[1], &mhz_end) : 0;
+	long entry = n == 3 ? strtol(w[2], &entry_end, 10) : -1;
+	if (n != 3 || !(mhz >= 1840.0f && mhz <= 2780.0f) || *mhz_end != '\0' ||
+	    entry < 0 || entry >= 32 || *entry_end != '\0') {
+		P("usage: siscan <MHz> <entry 0-31>\n");
+		return;
+	}
+	int32_t khz = mhz_to_khz(w[1]);
+	const int32_t range[1][2] = {{khz, khz}};
+	uint8_t payload[768];
+	uint16_t pci;
+	scan_si_begin(esp_timer_get_time() + INT64_C(120000000), (unsigned)entry, payload, sizeof(payload));
+	g_n = scan_run(range, 1, CS_SHIFTS_WIDE, g_cells, SCAN_CELLS_MAX);
+	int size = scan_si_finish(&khz, &pci);
+	if (size <= 0) {
+		P("siscan: %s\n", size == -ENOSPC ? "decoded payload exceeds the buffer" : "no SI payload decoded");
+		return;
+	}
+	P("siscan: khz=%ld pci=%u entry=%ld bytes=%d\n", (long)khz, (unsigned)pci, entry, size);
+	for (int i = 0; i < size; i += 32) {
+		char hex[65];
+		int nibbles = 0;
+		for (int j = i; j < size && j < i + 32; ++j) {
+			static const char digits[] = "0123456789abcdef";
+			hex[nibbles++] = digits[payload[j] >> 4];
+			hex[nibbles++] = digits[payload[j] & 15U];
+		}
+		hex[nibbles] = '\0';
+		P("%s\n", hex);
+	}
+}
+
 static void cmd_time(void)
 {
 	if (!g_time_valid) {
@@ -151,7 +187,7 @@ static void cmd_xtal(char **w, int n)
 /* The commands that need the radio or the scan buffers (scan_init). */
 static bool needs_radio(const char *c)
 {
-	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "lock") ||
+	return !strcmp(c, "scan") || !strcmp(c, "timescan") || !strcmp(c, "siscan") || !strcmp(c, "lock") ||
 	       !strcmp(c, "selftest") || !strcmp(c, "diag") || !strcmp(c, "gain");
 }
 
@@ -163,6 +199,7 @@ static bool run(char **w, int n)
 	}
 	if (!strcmp(w[0], "scan") && n <= 3) cmd_scan(w, n);
 	else if (!strcmp(w[0], "timescan")) cmd_timescan(w, n);
+	else if (!strcmp(w[0], "siscan")) cmd_siscan(w, n);
 	else if (!strcmp(w[0], "time") && n == 1) cmd_time();
 	else if (!strcmp(w[0], "lock") && (n == 2 || n == 3))
 		scan_lock(mhz_to_khz(w[1]), n == 3 ? atoi(w[2]) : -1, g_stored ? 3 : CS_SHIFTS_WIDE);
@@ -203,7 +240,7 @@ static void scan_task(void *arg)
 	g_start_rc = rc;
 	if (rc != 0) P("cell_scan: start failed (%d)\n", rc);
 	else P("cell_scan: ready; crystal %ld ppb (%s). Commands: scan [band | from to], lock <MHz> [PCI], xtal [clear], "
-	       "selftest, diag <MHz>, timescan <band | from to>, time\n", (long)ppb,
+	       "selftest, diag <MHz>, timescan <band | from to>, time, siscan <MHz> <entry>\n", (long)ppb,
 	       g_stored ? "stored" : "not measured yet");
 	static const struct lab_shell shell = {build_stamp, no_sim, sim_none, sim_clear, run};
 	lab_shell_run(&shell);

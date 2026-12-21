@@ -51,24 +51,7 @@ int scan_init(void)
 }
 
 int scan_diag;
-static int64_t scan_time_deadline_us;
-static bool clock_ready;
-static struct scan_time_reading clock_reading;
-
-void scan_time_begin(int64_t deadline_us)
-{
-	scan_time_deadline_us = deadline_us;
-	clock_ready = false;
-}
-
-bool scan_time_finish(struct scan_time_reading *reading)
-{
-	scan_time_deadline_us = 0;
-	if (!clock_ready) return false;
-	*reading = clock_reading;
-	clock_ready = false;
-	return true;
-}
+#include "scan_si_state.inc"
 
 static int tune_khz(int32_t khz)
 {
@@ -228,7 +211,7 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
 		if (capture_sf(next_sf(frame_start, 20, phase), b, &start) != 0) continue;
 		uint8_t payload[128];
 		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, 5, payload, sizeof(payload));
-		c->sib1 = len > 0 && sib1_cell(payload, len, &c->si) == 0;
+		c->sib1 = len > 0 && sib1_cell_for_window(payload, len, &c->si, selected_si) == 0;
 	}
 }
 
@@ -236,10 +219,11 @@ static void read_sib1(struct cell *c, uint64_t frame_start, struct esp_sdr_rx_bu
  * so later subframes of a window can be retried on subsequent periods. */
 static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sdr_rx_burst *b)
 {
-	const struct sib16_schedule *si = &c->si.utc_schedule;
-	if (c->si.utc_schedule_result != SIB16_FOUND) {
+	const struct sib16_schedule *si = &c->si.si_schedule;
+	if (c->si.si_schedule_result != SIB16_FOUND) {
+		if (selected_si >= 0) return;
 		P("SIB16 %ld kHz PCI %d: %s\n", (long)c->khz, c->pci,
-		  c->si.utc_schedule_result == SIB16_ABSENT ? "not scheduled" : "could not decode SI schedule");
+		  c->si.si_schedule_result == SIB16_ABSENT ? "not scheduled" : "could not decode SI schedule");
 		return;
 	}
 	P("SIB16 %ld kHz PCI %d: SI period %u ms, start %u ms, width %u ms\n",
@@ -256,7 +240,7 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 	int64_t previous_ms = 0;
 	unsigned captures = 0, blocks = 0;
 	bool unstamped = false;
-	uint8_t payload[512];
+	uint8_t payload[NOMODEM_SI_MAX_BYTES];
 
 	/* Start the next sweep at the first offset that yielded time. */
 	unsigned first_offset = 0;
@@ -274,6 +258,11 @@ static void read_sib16(const struct cell *c, uint64_t frame_start, struct esp_sd
 		const int len = esp_sdr_si_from_capture(b->words, (int)b->count, start, (int)sf, payload, sizeof(payload));
 		if (len <= 0) continue;
 		++blocks;
+		if (selected_si >= 0) {
+			scan_store_si(c, payload, (size_t)len);
+			if (raw_si_result) return;
+			continue;
+		}
 		struct sib16_time time;
 		const int result = sib16_time_read(payload, (size_t)len, &time);
 		if (result == SIB16_NO_TIME) unstamped = true;
@@ -349,7 +338,7 @@ static void details(struct cell *c)
 		c->cfo_hz = (float)(ppb_was - c->ppb) * hz_of(c->khz) * 1e-9f; /* the precise offset at the scan's value */
 		if (c->nprb == 50 && c->ports == 2) {
 			read_sib1(c, frame_start, &b);
-			if (scan_time_deadline_us && c->sib1 && !clock_ready) read_sib16(c, frame_start, &b);
+			if (scan_time_deadline_us && c->sib1 && !scan_time_done()) read_sib16(c, frame_start, &b);
 		}
 	}
 out:
@@ -365,7 +354,7 @@ static int by_khz(const void *a, const void *b)
 /* Before each raster point: stop on a full table or on any key, and say so (the range header is already out). */
 static bool scan_stop(int32_t khz, int n, int max)
 {
-	if (scan_time_deadline_us && esp_timer_get_time() >= scan_time_deadline_us) return true;
+	if (scan_time_done()) return true;
 	if (n >= max)
 		P("scan: the cell table is full (%d cells): stopped at %ld.%ld MHz\n", max, (long)(khz / 1000),
 		  (long)(khz % 1000 / 100));
@@ -415,7 +404,7 @@ int scan_run(const int32_t (*ranges)[2], int nranges, int shifts, struct cell *o
 					P("scan: crystal %ld ppb from this cell; offset search now +-15 kHz\n", (long)found[i].ppb);
 				}
 				n += !again;
-				if (scan_time_deadline_us && clock_ready) { stopped = true; break; }
+				if (scan_time_done()) { stopped = true; break; }
 			}
 			if (stopped) break;
 			if (points % 100 == 99) P("scan: %ld.%ld MHz, %d cells\n", (long)(khz / 1000), (long)(khz % 1000 / 100), n);
